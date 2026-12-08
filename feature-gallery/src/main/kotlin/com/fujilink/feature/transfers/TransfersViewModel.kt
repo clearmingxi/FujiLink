@@ -70,7 +70,7 @@ class TransfersViewModel(private val queue: TransferQueueManager) : ViewModel() 
             complete = batch.count { it.status == JobStatus.COMPLETED },
             total = batch.size,
             speed = running?.megabytesPerSecond ?: 0.0,
-            waitingForCamera = transfer is TransferState.WaitingReconnect,
+            waitingForCamera = transfer is TransferState.WaitingReconnect && batch.any { it.canPause },
             error = error ?: (transfer as? TransferState.Error)?.failure?.let(UiErrorMapper::map),
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, TransfersUiState())

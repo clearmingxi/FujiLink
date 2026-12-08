@@ -1,6 +1,6 @@
-# FujiLink Android · Iter-3
+# FujiLink Android · Iter-4
 
-`:core-protocol` 是独立的 JVM Kotlin 协议库。`:data-transfer` 提供 Android 连接、持久化队列、媒体发布和诊断。`:feature-gallery` 包含首页、惰性相册、分层看图器、传输中心和设置页。
+`:core-protocol` 是独立的 JVM Kotlin 协议库。`:data-transfer` 提供 Android 连接、持久化队列、媒体发布和诊断。`:feature-gallery` 包含首页、惰性相册、分层看图器、传输中心和设置页。`:app` 提供正式应用壳、Navigation Compose 导航、运行时权限引导、USB-C 自动发现与授权、`connectedDevice` 前台服务以及系统查看/分享和脱敏诊断导出。
 
 ## 本机运行
 
@@ -9,10 +9,16 @@
 ```sh
 export JAVA_HOME="$PWD/../fujibench/android/.toolchain/jdk17/Contents/Home"
 export GRADLE_USER_HOME="$PWD/.gradle-user-home"
-./gradlew :core-protocol:test :data-transfer:testDebugUnitTest :feature-gallery:testDebugUnitTest :data-transfer:lintDebug :feature-gallery:lintDebug
+./gradlew :core-protocol:test :data-transfer:testDebugUnitTest :feature-gallery:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug :app:lintDebug :data-transfer:lintDebug :feature-gallery:lintDebug
 ```
 
-Gradle 用户缓存位于生产工程的忽略目录。首次运行会缓存 Compose、AndroidX、KSP 和 Robolectric SDK，之后可加 `--offline`。测试报告位于各模块的 `build/reports/tests/`，两项 lint 报告位于各自模块的 `build/reports/lint-results-debug.html`。
+Gradle 用户缓存位于生产工程的忽略目录。首次运行会缓存 Compose、Activity、Navigation、AndroidX、KSP 和 Robolectric SDK，之后可加 `--offline`。测试报告位于各模块的 `build/reports/tests/`，Debug APK 位于 `app/build/outputs/apk/debug/app-debug.apk`，三项 lint 报告位于各自模块的 `build/reports/lint-results-debug.html`。
+
+## 应用壳与集成入口
+
+`FujiLinkApplication` 持有进程级 `AppContainer`，在旋转屏幕或配置变更期间保持 `FujiLinkData`、`UsbCameraManager`、`TransferForeground` 与 `ViewModelProvider.Factory` 不中断。`FujiLinkNavHost` 接入四个底部标签与全屏看图器，在浏览看图器时隐藏底栏，并在传输标签显示进行中任务数量角标。
+
+`UsbCameraManager` 通过 `RECEIVER_NOT_EXPORTED` 监听 `0x04CB` 富士相机插拔及授权结果，并兼容 `singleTop` Activity 的冷启动与 `onNewIntent` `USB_DEVICE_ATTACHED`。`FujiTransferForegroundService` 声明为 `connectedDevice` 前台服务，在活动连接或传输队列活跃时自动启动，捕获 `ForegroundServiceStartNotAllowedException` / `SecurityException` 写入脱敏诊断，提供实时进度与「暂停传输 / 全部取消」通知动作，并在断开且无活跃任务时自停清理。`DiagnosticFileProvider` 仅向内暴露 `cache/diagnostics/` 下的脱敏 `.jsonl` 导出文件。
 
 ## 页面入口
 

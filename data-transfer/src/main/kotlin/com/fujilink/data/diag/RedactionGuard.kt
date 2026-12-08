@@ -28,9 +28,9 @@ object RedactionGuard {
         return redacted
     }
 
-    internal fun model(text: String): String? = safeLabel(text, cameraModel)
-    internal fun firmware(text: String): String? = safeLabel(text, firmwareVersion)
-    internal fun rom(text: String): String? = safeLabel(text, romName)
+    fun model(text: String): String? = safeLabel(text, cameraModel)
+    fun firmware(text: String): String? = safeLabel(text, firmwareVersion)
+    fun rom(text: String): String? = safeLabel(text, romName)
 
     private fun safeLabel(text: String, allowed: Regex): String? = redact(text).trim().takeIf(allowed::matches)
 

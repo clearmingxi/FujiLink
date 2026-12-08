@@ -1,0 +1,30 @@
+<resources>
+    <string name="app_name">FujiLink</string>
+    <string name="nav_home">首页</string>
+    <string name="nav_gallery">相册</string>
+    <string name="nav_transfers">传输</string>
+    <string name="nav_settings">设置</string>
+    <string name="active_transfer_count">%1$d 项进行中</string>
+    <string name="wireless_permissions_title">无线连接需要附近设备权限</string>
+    <string name="wireless_permissions_message">允许 FujiLink 通过蓝牙搜索并连接富士相机，再加入相机热点。你也可以直接使用 USB-C 导入。</string>
+    <string name="wireless_permissions_request">授权附近设备</string>
+    <string name="open_app_settings">打开应用设置</string>
+    <string name="system_settings_unavailable">此设备无法打开对应的系统设置。</string>
+    <string name="view_media_unavailable">无法打开这项媒体，请确认它仍在手机中。</string>
+    <string name="share_media_unavailable">无法分享这项媒体，请确认它仍在手机中。</string>
+    <string name="share_media">分享原片</string>
+    <string name="share_diagnostics">分享脱敏诊断</string>
+    <string name="export_diagnostics_failed">无法导出诊断，请检查手机存储后重试。</string>
+    <string name="usb_multiple_cameras">检测到多台富士相机，请仅保留要连接的相机再试。</string>
+    <string name="usb_profile_mismatch">未能确认这是原相机，请接入原相机后重试续传。</string>
+    <string name="notification_channel">相机连接与传输</string>
+    <string name="notification_connecting">正在连接相机</string>
+    <string name="notification_connected_wifi">相机已通过 Wi-Fi 连接</string>
+    <string name="notification_connected_usb">相机已通过 USB-C 连接</string>
+    <string name="notification_preparing">正在准备传输</string>
+    <string name="notification_running">正在传输原片</string>
+    <string name="notification_reconnecting">连接已中断，等待重连</string>
+    <string name="notification_progress">已完成 %1$d/%2$d 项 · %3$.2f MB/s</string>
+    <string name="notification_pause">暂停传输</string>
+    <string name="notification_cancel">全部取消</string>
+</resources>

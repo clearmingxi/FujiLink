@@ -33,6 +33,13 @@ import kotlinx.coroutines.launch
 
 data class SavedCamera(val cameraKey: String, val name: String, val lastConnectedAt: Long)
 
+sealed interface WirelessAction {
+    data object Add : WirelessAction
+    data class Connect(val cameraKey: String, val pair: Boolean = false) : WirelessAction
+    data class Retry(val pair: Boolean = false) : WirelessAction
+    data class Resume(val cameraKey: String) : WirelessAction
+}
+
 enum class ConnectionStep(val title: String) {
     BLUETOOTH("蓝牙连接"), HOTSPOT("唤醒相机热点"), JOIN("加入热点 · 保持 5G"), CATALOG("加载相册");
 }
@@ -102,6 +109,18 @@ class HomeViewModel(private val data: FujiLinkData) : ViewModel() {
 
     fun addCamera() = connectWireless(UUID.randomUUID().toString(), pair = true)
 
+    fun runWirelessAction(action: WirelessAction) {
+        when (action) {
+            WirelessAction.Add -> addCamera()
+            is WirelessAction.Connect -> connectWireless(action.cameraKey, action.pair)
+            is WirelessAction.Retry -> retryWifi(action.pair)
+            is WirelessAction.Resume -> {
+                resumeCameraKey = action.cameraKey
+                connectWireless(action.cameraKey)
+            }
+        }
+    }
+
     fun connectWireless(cameraKey: String, pair: Boolean = false) {
         startConnection(cameraKey, TransportMode.WIFI) {
             lastWifiKey = cameraKey
@@ -117,6 +136,11 @@ class HomeViewModel(private val data: FujiLinkData) : ViewModel() {
     /** Called after USB permission with the profile key selected for this device. */
     fun connectUsb(cameraKey: String, device: UsbDevice) =
         startConnection(cameraKey, TransportMode.USB) { data.connectUsb(cameraKey, device) }
+
+    fun showUsbError(reason: FailureReason) {
+        resumeCameraKey = null
+        setError(ProtocolFailure(reason))
+    }
 
     fun cancelConnection() {
         if (work.value.cancelling) return
@@ -144,7 +168,10 @@ class HomeViewModel(private val data: FujiLinkData) : ViewModel() {
         }
     }
 
-    fun resumePending(onUsbPermission: (cameraKey: String) -> Unit) {
+    fun resumePending(
+        onUsbPermission: (cameraKey: String) -> Unit,
+        onWirelessAction: (WirelessAction) -> Unit = ::runWirelessAction,
+    ) {
         val current = connection.state.value as? ConnectionState.Ready
         val target = current?.let { ready -> pending.value.firstOrNull { it.cameraKey == ready.cameraKey && it.transportMode == ready.mode } }
             ?: pending.value.firstOrNull() ?: return
@@ -154,8 +181,7 @@ class HomeViewModel(private val data: FujiLinkData) : ViewModel() {
             resumeCameraKey = target.cameraKey
             onUsbPermission(target.cameraKey)
         } else {
-            resumeCameraKey = target.cameraKey
-            connectWireless(target.cameraKey)
+            onWirelessAction(WirelessAction.Resume(target.cameraKey))
         }
     }
 

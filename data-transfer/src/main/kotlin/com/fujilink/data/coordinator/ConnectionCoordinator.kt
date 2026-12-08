@@ -151,6 +151,18 @@ class ConnectionCoordinator(
         mutableState.value = restingState()
     }
 
+    /** The platform has removed the device backing the current USB session. */
+    suspend fun onUsbDetached() = lifecycle.withLock {
+        val link = mutableState.value
+        if (link is ConnectionState.Ready && link.mode == TransportMode.USB ||
+            link is ConnectionState.SessionOpening && link.mode == TransportMode.USB
+        ) {
+            connection?.cancelAndJoin()
+            connection = null
+            mutableState.value = ConnectionState.Error(ProtocolFailure(FailureReason.USB_DISCONNECTED))
+        }
+    }
+
     private fun restingState(): ConnectionState =
         if (usbAttached.value) ConnectionState.UsbAttached else ConnectionState.Disconnected
 

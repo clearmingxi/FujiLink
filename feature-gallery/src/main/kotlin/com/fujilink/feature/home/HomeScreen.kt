@@ -28,6 +28,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,24 +54,35 @@ fun HomeScreen(
     onConnectUsb: (cameraKey: String?) -> Unit,
     onSystemAction: (UiErrorAction) -> Unit,
     modifier: Modifier = Modifier,
+    onWirelessAction: (WirelessAction) -> Unit = viewModel::runWirelessAction,
+    connectionPermissionCard: (@Composable () -> Unit)? = null,
+    pairingGuide: Boolean = false,
+    onPairingGuideShown: () -> Unit = {},
 ) {
     val ui by viewModel.state.collectAsStateWithLifecycle()
     val openGallery by rememberUpdatedState(onOpenGallery)
-    var help by remember { mutableStateOf<UiErrorAction?>(null) }
+    var help by rememberSaveable { mutableStateOf<UiErrorAction?>(null) }
     var deleting by remember { mutableStateOf<SavedCamera?>(null) }
     val ready = ui.connection as? ConnectionState.Ready
     LaunchedEffect(viewModel) { viewModel.openGallery.collect { openGallery(it) } }
+    LaunchedEffect(pairingGuide) {
+        if (pairingGuide) {
+            help = UiErrorAction.PAIRING_STEPS
+            onPairingGuideShown()
+        }
+    }
 
     val errorAction: (UiErrorAction) -> Unit = { action ->
         when (action) {
             UiErrorAction.MANUAL_WIFI, UiErrorAction.PAIRING_STEPS -> help = action
-            UiErrorAction.SEARCH -> viewModel.retryWifi(pair = true)
-            UiErrorAction.RETRY_WIFI -> viewModel.retryWifi()
+            UiErrorAction.SEARCH -> onWirelessAction(WirelessAction.Retry(pair = true))
+            UiErrorAction.RETRY_WIFI -> onWirelessAction(WirelessAction.Retry())
             UiErrorAction.RECONNECT, UiErrorAction.RETRY -> {
-                if (ui.usbAttached && ui.savedCameras.isEmpty()) onConnectUsb(null) else viewModel.retryWifi()
+                if (ui.usbAttached && ui.savedCameras.isEmpty()) onConnectUsb(null)
+                else onWirelessAction(WirelessAction.Retry())
             }
             UiErrorAction.RECONNECT_USB -> onConnectUsb(ready?.cameraKey)
-            UiErrorAction.RESUME -> viewModel.resumePending(onConnectUsb)
+            UiErrorAction.RESUME -> viewModel.resumePending(onConnectUsb, onWirelessAction)
             else -> onSystemAction(action)
         }
     }
@@ -94,6 +106,7 @@ fun HomeScreen(
                     }
                 }
             }
+            connectionPermissionCard?.let { card -> item { card() } }
             if (ui.connecting || ui.cancelling) item { ConnectionProgress(ui, viewModel::cancelConnection) }
             ui.error?.let { error -> item { FailureCard(error, onAction = errorAction) } }
             if (ui.pendingCount > 0) item {
@@ -103,7 +116,9 @@ fun HomeScreen(
                         if (ui.checkpointBytes > 0) {
                             Text("已保存 ${formatBytes(ui.checkpointBytes)} 的断点进度", style = MaterialTheme.typography.bodyMedium)
                         }
-                        TextButton(enabled = !ui.connecting && !ui.cancelling, onClick = { viewModel.resumePending(onConnectUsb) }) {
+                        TextButton(enabled = !ui.connecting && !ui.cancelling, onClick = {
+                            viewModel.resumePending(onConnectUsb, onWirelessAction)
+                        }) {
                             Text("连机后继续")
                         }
                     }
@@ -115,13 +130,16 @@ fun HomeScreen(
             if (ui.savedCameras.isNotEmpty()) item { Text("已配对相机", style = MaterialTheme.typography.titleMedium) }
             items(ui.savedCameras, key = SavedCamera::cameraKey) { camera ->
                 CameraCard(camera, enabled = !ui.connecting && !ui.cancelling,
-                    onConnect = { viewModel.connectWireless(camera.cameraKey) },
-                    onPair = { viewModel.connectWireless(camera.cameraKey, pair = true) }, onDelete = { deleting = camera },
+                    onConnect = { onWirelessAction(WirelessAction.Connect(camera.cameraKey)) },
+                    onPair = { onWirelessAction(WirelessAction.Connect(camera.cameraKey, pair = true)) },
+                    onDelete = { deleting = camera },
                 )
             }
             item {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = viewModel::addCamera, enabled = !ui.connecting && !ui.cancelling) { Text("添加新相机") }
+                    Button(onClick = { onWirelessAction(WirelessAction.Add) }, enabled = !ui.connecting && !ui.cancelling) {
+                        Text("添加新相机")
+                    }
                     TextButton(onClick = { help = UiErrorAction.MANUAL_WIFI }) { Text("手动连接热点") }
                 }
             }
@@ -154,7 +172,7 @@ fun HomeScreen(
             confirmButton = {
                 TextButton(onClick = {
                     help = null
-                    if (manual) onSystemAction(UiErrorAction.MANUAL_WIFI) else viewModel.retryWifi(pair = true)
+                    if (manual) onSystemAction(UiErrorAction.MANUAL_WIFI) else onWirelessAction(WirelessAction.Retry(pair = true))
                 }, enabled = manual || !ui.connecting) { Text(if (manual) "打开系统 Wi-Fi 设置" else "搜索相机") }
             },
             dismissButton = { TextButton(onClick = { help = null }) { Text("关闭") } },
