@@ -1,18 +1,45 @@
-# FujiLink Android · Iter-4
+# FujiLink for Android
 
-`:core-protocol` 是独立的 JVM Kotlin 协议库。`:data-transfer` 提供 Android 连接、持久化队列、媒体发布和诊断。`:feature-gallery` 包含首页、惰性相册、分层看图器、传输中心和设置页。`:app` 提供正式应用壳、Navigation Compose 导航、运行时权限引导、USB-C 自动发现与授权、`connectedDevice` 前台服务以及系统查看/分享和脱敏诊断导出。
+FujiLink 是一个面向富士相机的第三方 Android 图传应用。它支持浏览相机相册、批量导入原文件、断点续传和重复导入检测。导入后可以使用 Android 相册查看或分享到其他应用。FujiLink 对相机存储卡执行只读操作。
 
-## 本机运行
+## 相机兼容性
 
-工程使用 Gradle 8.11.1、AGP 8.9.2、Kotlin 2.1.21 和 JDK 17。Android 模块使用 SDK 35，最低 API 31。生成的 `local.properties` 由本机管理，`sdk.dir` 指向相邻 FujiBench 工具链中的 `android-sdk`。在 `app-android/` 下运行以下命令。
+| 相机 | BLE + Wi-Fi | USB-C |
+| --- | --- | --- |
+| **X-T30 III（固件 1.10）** | 已实测相册浏览和 JPG 原图导入 | 已实测 JPG、RAF 和 MOV 导入 |
+| 其他支持 FUJIFILM XApp 的机型 | 待逐机验证配对、热点、相册和原图读取 | 具备 USB PTP 接口的机型可以尝试，待实测 |
+| 仅支持旧版 FUJIFILM Camera Remote 的机型 | 待实测，连接方式可能不同 | 取决于相机的 USB 模式和 PTP 接口 |
+
+真机测试使用 OnePlus 12（ColorOS 17）。USB 会识别提供 PTP 图像接口的富士相机。无线端依赖相机的 BLE 服务以及 Wi-Fi 图传协议，X-T30 III 使用单独的文件大小解析规则。富士官方 XApp 的支持范围和功能因机型、固件而异。[富士 XApp 兼容性表](https://www.fujifilm-x.com/global/support/compatibility/software/xapp/)
+
+## 连接与导入
+
+- **无线**：在相机的蓝牙设置中开启配对，在 FujiLink 首页添加相机，在手机和相机上确认配对码。连接后可浏览相册并导入 JPG 原图。
+- **USB-C**：将 X-T30 III 的连接模式设为「USB 读卡器」，用支持数据传输的线连接支持 USB OTG 的手机，并在 Android 提示时授予 FujiLink USB 访问权限。RAW（RAF）和 MOV 请使用 USB-C 导入。[X-T30 III 网络／USB 设置手册](https://fujifilm-dsc.com/en/manual/x-t30-iii/connections/network_usb_menu/)
+
+欢迎在 Issues 中报告其他机型的测试结果。请注明机型、固件、手机和 Android 版本、连接方式，以及能否浏览相册、导入哪些文件。需要附日志时，可以从应用设置导出脱敏诊断。
+
+## 构建与验证
+
+手机需要 Android 12（API 31）或以上版本。构建环境需要 JDK 17、Android SDK Platform 35 和 Build Tools 35.0.0。用 Android Studio 打开仓库根目录，或将 `JAVA_HOME` 和 `ANDROID_HOME` 指向本机安装目录后在仓库根目录运行。
 
 ```sh
-export JAVA_HOME="$PWD/../fujibench/android/.toolchain/jdk17/Contents/Home"
-export GRADLE_USER_HOME="$PWD/.gradle-user-home"
-./gradlew :core-protocol:test :data-transfer:testDebugUnitTest :feature-gallery:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug :app:lintDebug :data-transfer:lintDebug :feature-gallery:lintDebug
+./gradlew :app:assembleDebug
 ```
 
-Gradle 用户缓存位于生产工程的忽略目录。首次运行会缓存 Compose、Activity、Navigation、AndroidX、KSP 和 Robolectric SDK，之后可加 `--offline`。测试报告位于各模块的 `build/reports/tests/`，Debug APK 位于 `app/build/outputs/apk/debug/app-debug.apk`，三项 lint 报告位于各自模块的 `build/reports/lint-results-debug.html`。
+首次构建会下载 Gradle 和依赖。APK 位于 `app/build/outputs/apk/debug/app-debug.apk`。在 Windows 上可用 `gradlew.bat` 执行相同任务。
+
+```sh
+./gradlew :core-protocol:test :data-transfer:testDebugUnitTest \
+  :feature-gallery:testDebugUnitTest :app:testDebugUnitTest \
+  :app:lintDebug :data-transfer:lintDebug :feature-gallery:lintDebug
+```
+
+测试报告位于各模块的 `build/reports/tests/`，lint 报告位于各 Android 模块的 `build/reports/lint-results-debug.html`。
+
+## 工程模块
+
+`:core-protocol` 是独立的 JVM Kotlin 协议库。`:data-transfer` 提供 Android 连接、持久化队列、媒体发布和诊断。`:feature-gallery` 包含首页、惰性相册、分层看图器、传输中心和设置页。`:app` 提供应用入口、Navigation Compose 导航、运行时权限引导、USB-C 发现与授权、`connectedDevice` 前台服务以及系统查看／分享和脱敏诊断导出。
 
 ## 应用壳与集成入口
 
@@ -49,3 +76,9 @@ Gradle 用户缓存位于生产工程的忽略目录。首次运行会缓存 Com
 | `UsbTransferResumeTests` | 双模断点、脏尾回滚、RAF 对齐预览、ZLP、MOV 分块、错误包、GetDeviceInfo、换卡元数据和会话释放 |
 
 `FakeFujiCamera` 的 16 个故障场景均由测试覆盖。换卡用例检查可供去重的元数据，持久化身份匹配由 Android 数据层负责。
+
+## 许可证与致谢
+
+FujiLink 以 [MIT 许可证](LICENSE) 开源。随仓库提供的 Gradle Wrapper 使用 [Apache License 2.0](gradle/wrapper/LICENSE)。
+
+协议研究参考了 [FujiKit](https://github.com/maam00/fujikit)、[fuji-bridge](https://github.com/Th0rgal/fuji-bridge)、[libfuji](https://github.com/petabyt/libfuji)、[fffw](https://github.com/tiredboffin/fffw) 和 [furble](https://github.com/gkoh/furble)。

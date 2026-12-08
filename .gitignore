@@ -3,6 +3,8 @@
 .gradle-user-home/
 .kotlin/
 **/build/
+*.apk
+*.aab
 local.properties
 .idea/
 *.iml
