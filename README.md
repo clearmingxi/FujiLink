@@ -1,0 +1,34 @@
+# FujiLink Android · Iter-1
+
+`:core-protocol` 是独立的 JVM Kotlin 协议库。`:data-transfer`、`:feature-gallery` 和 `:app` 提供 Android Gradle 模块骨架，依赖方向遵循开发计划第 2 章。
+
+## 本机运行
+
+工程使用 Gradle 8.11.1、AGP 8.9.2、Kotlin 2.1.21 和 JDK 17。Android 模块使用 SDK 35，最低 API 31。生成的 `local.properties` 由本机管理，`sdk.dir` 指向相邻 FujiBench 工具链中的 `android-sdk`。在 `app-android/` 下运行以下命令。
+
+```sh
+export JAVA_HOME="$PWD/../fujibench/android/.toolchain/jdk17/Contents/Home"
+export GRADLE_USER_HOME="$PWD/.gradle-user-home"
+./gradlew :core-protocol:test
+./gradlew projects
+```
+
+Gradle 用户缓存位于生产工程的忽略目录。依赖齐备后可加 `--offline`。测试结果生成于 `core-protocol/build/reports/tests/test/index.html` 和 `core-protocol/build/test-results/test/`。
+
+## 协议边界
+
+- `FujiWifiLink.useSession` 管理 BLE 唤醒、入网和 PTP/IP 初始化时序。平台实现负责 BLE 连接与配对、隐藏 WPA2 热点关联、Wi-Fi 锁和回调释放，并通过该相机网络的 `socketFactory` 在连接前应用请求的 TCP 参数。
+- `FujiCardSession.useSession` 串行化复合命令并管理关闭。USB 适配器可以将已声明的 Bulk 端点接到 `UsbBulkPtpTransport`，由核心处理 16 KiB 收包和 ZLP。取消后会尝试发送 CloseSession。链路物理断开时发送结果取决于传输层。
+- Wi-Fi 的 `describe`、`thumbnail` 和 `refreshCatalog` 使用浏览模式。`startOriginalReads` 只刷新所选句柄并返回下载需要的原图尺寸，后续原图读取自动使用原图模式。目录属性持续拒绝时返回 PTP 错误。
+- `PartFileTransfer` 需要调用方为每个媒体对象提供专属的 `.part` 路径。传输完成后核对长度和文件头、计算 SHA-256，并在有参考摘要时比对。Android 发布端使用目标卷的剩余空间调用 `requirePublicationSpace`，再负责 MediaStore 原子发布。
+
+## 自动化覆盖
+
+| 测试套件 | 覆盖内容 |
+| --- | --- |
+| `FirewallSecurityTests` | 默认拒绝、PTP 黑名单及属性形状、DF28 只允许现读回写、GATT 特征与 CCCD 约束 |
+| `BleWifiLinkTests` | MTU 与登记时序、三项 CCCD、AP 与路由等待、释放冷却、断线后再走 BLE |
+| `WifiSessionStateTests` | 忙等窗口、空卡、游标复位、双段原图尺寸、冷重启预热、心跳、Init 重建及取消 |
+| `UsbTransferResumeTests` | 双模断点、脏尾回滚、RAF 对齐预览、ZLP、MOV 分块、错误包、GetDeviceInfo、换卡元数据和会话释放 |
+
+`FakeFujiCamera` 的 16 个故障场景均由测试覆盖。换卡用例检查可供去重的元数据，持久化身份匹配由 Android 数据层负责。

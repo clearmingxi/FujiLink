@@ -1,0 +1,25 @@
+# Local toolchains, IDE state, and build outputs
+.gradle/
+.gradle-user-home/
+.kotlin/
+**/build/
+local.properties
+.idea/
+*.iml
+.DS_Store
+
+# Signing material, credentials, and camera captures
+.env
+.env.*
+*.jks
+*.keystore
+keystore.properties
+secrets.properties
+captures/
+*.pcap
+*.pcapng
+*.btsnoop
+*.log
+*.har
+*.jsonl
+*.part
