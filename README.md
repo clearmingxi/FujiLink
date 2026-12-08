@@ -1,6 +1,6 @@
-# FujiLink Android · Iter-1
+# FujiLink Android · Iter-2
 
-`:core-protocol` 是独立的 JVM Kotlin 协议库。`:data-transfer`、`:feature-gallery` 和 `:app` 提供 Android Gradle 模块骨架，依赖方向遵循开发计划第 2 章。
+`:core-protocol` 是独立的 JVM Kotlin 协议库。`:data-transfer` 提供 Android 连接、持久化队列、媒体发布和诊断。
 
 ## 本机运行
 
@@ -9,11 +9,16 @@
 ```sh
 export JAVA_HOME="$PWD/../fujibench/android/.toolchain/jdk17/Contents/Home"
 export GRADLE_USER_HOME="$PWD/.gradle-user-home"
-./gradlew :core-protocol:test
-./gradlew projects
+./gradlew :core-protocol:test :data-transfer:testDebugUnitTest :data-transfer:lintDebug
 ```
 
-Gradle 用户缓存位于生产工程的忽略目录。依赖齐备后可加 `--offline`。测试结果生成于 `core-protocol/build/reports/tests/test/index.html` 和 `core-protocol/build/test-results/test/`。
+Gradle 用户缓存位于生产工程的忽略目录。首次运行会缓存 AndroidX、KSP 和 Robolectric SDK，之后可加 `--offline`。测试报告位于两个模块的 `build/reports/tests/`，数据层 lint 报告位于 `data-transfer/build/reports/lint-results-debug.html`。
+
+## 数据层入口
+
+每个应用进程持有一个 `FujiLinkData`，用应用生命周期的协程管理连接和队列。`connection.state` 与 `queue.state` 独立，`connection.handles` 从新到旧，`queue.progress` 观察 Room 里的任务。蓝牙与 USB 运行时授权由调用方提供。USB 重连时使用同一个相机档案键。
+
+`queue.enqueue` 接受 `ConnectionState.Ready` 和该会话中选中的句柄，先确认原图身份再落库。断线或进程重启后，队列用新会话的目录重新匹配身份，从 Room 已提交的 512 B 边界继续。暂停和取消在传输块边界生效。校验后的媒体先写入 MediaStore 挂起项，校验写入结果后发布，恢复时可用队列保存的 URI 接续发布事务。
 
 ## 协议边界
 

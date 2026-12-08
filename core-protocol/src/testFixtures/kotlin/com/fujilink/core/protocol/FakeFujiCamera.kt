@@ -24,7 +24,7 @@ import kotlinx.coroutines.delay
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-internal class FakeFujiCamera(
+class FakeFujiCamera(
     private val files: Map<UInt, CameraObject> = mapOf(HANDLE to CameraObject("DSCF0001.JPG", jpeg())),
     private val mode: Mode = Mode.WIFI,
     private val faults: Set<Fault> = emptySet(),

@@ -5,7 +5,7 @@ import com.fujilink.core.protocol.ble.GattSubscription
 import com.fujilink.core.protocol.ble.GattTransport
 import java.util.UUID
 
-internal class FakeGattTransport(private val nowMs: () -> Long = { 0L }) : GattTransport {
+class FakeGattTransport(private val nowMs: () -> Long = { 0L }) : GattTransport {
     val writes = mutableListOf<Pair<UUID, ByteArray>>()
     val subscriptions = mutableListOf<Pair<UUID, GattSubscription>>()
     val apStatus = ArrayDeque(listOf(byteArrayOf(1)))

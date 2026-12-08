@@ -36,6 +36,7 @@ enum class FailureReason(val layer: FailureLayer) {
     SHORT_READ(FailureLayer.TCP_PTP),
     ORIGINAL_READ_NOT_PREPARED(FailureLayer.TCP_PTP),
     UNSUPPORTED_MEDIA(FailureLayer.TCP_PTP),
+    SOURCE_CHANGED(FailureLayer.TCP_PTP),
 
     STORAGE_LOW(FailureLayer.STORAGE_MEDIA),
     STORAGE_IO(FailureLayer.STORAGE_MEDIA),

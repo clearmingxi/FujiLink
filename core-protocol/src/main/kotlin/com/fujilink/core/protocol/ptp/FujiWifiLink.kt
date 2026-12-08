@@ -46,11 +46,20 @@ class FujiWifiLink(
     private var wifiReleased: TimeMark? = null
 
     /** A new invocation after a broken PTP session always wakes the AP through BLE again. */
-    suspend fun <T> useSession(block: suspend FujiWifiSession.(List<UInt>) -> T): T = connection.withLock {
+    suspend fun <T> useSession(block: suspend FujiWifiSession.(List<UInt>) -> T): T =
+        useSession({}, { command -> command() }, block)
+
+    /** Lets the owner report AP wake and schedule idle heartbeats with its other ready-session work. */
+    suspend fun <T> useSession(
+        onWifiWaking: () -> Unit,
+        runHeartbeat: suspend (suspend () -> Unit) -> Unit,
+        block: suspend FujiWifiSession.(List<UInt>) -> T,
+    ): T = connection.withLock {
         waitSince(bleReleased, 5_000)
         try {
             connectBle().use { ble ->
                 ble.register()
+                onWifiWaking()
                 val credentials = ble.wake()
                 waitSince(wifiReleased, 1_500)
                 try {
@@ -62,6 +71,7 @@ class FujiWifiLink(
                             clock = clock,
                             reopenTransport = { openSocket(network) },
                         )
+                        session.runHeartbeat = runHeartbeat
                         session.useSession(block)
                     }
                 } finally {

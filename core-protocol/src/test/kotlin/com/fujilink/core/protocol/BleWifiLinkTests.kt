@@ -6,13 +6,17 @@ import com.fujilink.core.protocol.ble.GattSubscription
 import com.fujilink.core.protocol.error.FailureLayer
 import com.fujilink.core.protocol.error.FailureReason
 import com.fujilink.core.protocol.error.ProtocolFailure
+import com.fujilink.core.protocol.profile.CameraCapabilityProfile
+import com.fujilink.core.protocol.profile.WifiObjectSizeLayout
 import com.fujilink.core.protocol.ptp.AssociatedCameraNetwork
 import com.fujilink.core.protocol.ptp.FujiWifiLink
+import com.fujilink.core.protocol.ptp.FujiWifiSession
 import com.fujilink.core.protocol.ptp.PtpByteTransport
 import com.fujilink.core.protocol.ptp.WifiSocketRequest
 import com.fujilink.core.protocol.ptp.u16Bytes
 import java.io.IOException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -145,5 +149,44 @@ class BleWifiLinkTests {
         assertEquals(FailureLayer.WIFI, failure.layer)
         assertEquals(FailureReason.WIFI_UNAVAILABLE, failure.reason)
         assertTrue(released)
+    }
+
+    @Test
+    fun wifiOwnerCanScheduleIdleHeartbeatAndObserveWakeAfterRegistration() = runTest {
+        val camera = FakeFujiCamera(nowMs = { currentTime })
+        val gatt = FakeGattTransport()
+        val submitted = mutableListOf<Long>()
+        val link = FujiWifiLink(
+            openBle = { FujiBleWorkflow(gatt) },
+            associate = {
+                object : AssociatedCameraNetwork {
+                    override suspend fun openSocket(request: WifiSocketRequest) = camera.connect()
+                    override fun close() = Unit
+                }
+            },
+            clock = testScheduler.timeSource,
+        )
+        link.useSession(onWifiWaking = {
+            assertEquals(3, gatt.subscriptions.size)
+            assertTrue(gatt.writes.none { it.first == FujiGatt.LAUNCH })
+        }, runHeartbeat = { command ->
+            submitted += currentTime
+            delay(30)
+            command()
+        }) {
+            val ready = currentTime
+            delay(FujiWifiSession.KEEP_ALIVE_MS + 40)
+            assertEquals(listOf(ready + FujiWifiSession.KEEP_ALIVE_MS), submitted)
+            val polls = camera.commands.filter { it.opcode == 0x1015 && it.params == listOf(0xD212u) }
+            assertEquals(ready + FujiWifiSession.KEEP_ALIVE_MS + 30, polls.last().atMs)
+        }
+    }
+
+    @Test
+    fun modelStoredByAndroidUsesTheSameSizeLayoutAsDeviceInfo() {
+        val profile = CameraCapabilityProfile.forModel("fujiFilm X-T30 III", "1.10")
+        assertEquals(WifiObjectSizeLayout.STANDARD, profile.wifiObjectSizeLayout)
+        assertEquals("1.10", profile.firmwareVersion)
+        assertEquals(WifiObjectSizeLayout.LEGACY_SENTINEL, CameraCapabilityProfile.forModel(null, null).wifiObjectSizeLayout)
     }
 }

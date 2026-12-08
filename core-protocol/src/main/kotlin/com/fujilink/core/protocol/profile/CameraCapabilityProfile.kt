@@ -23,11 +23,13 @@ data class CameraCapabilityProfile(
         const val USB_CHUNK_BYTES = 4 * 1024 * 1024
 
         /** Quirks are selected from the camera model. Unknown bodies use the legacy size sentinel. */
-        fun fromDeviceInfo(info: PtpDeviceInfo): CameraCapabilityProfile {
-            val normalizedModel = info.model.uppercase(Locale.ROOT).trim().removePrefix("FUJIFILM ")
+        fun fromDeviceInfo(info: PtpDeviceInfo): CameraCapabilityProfile = forModel(info.model, info.firmwareVersion)
+
+        fun forModel(model: String?, firmwareVersion: String?): CameraCapabilityProfile {
+            val normalizedModel = model?.uppercase(Locale.ROOT)?.trim()?.removePrefix("FUJIFILM ")
             return CameraCapabilityProfile(
-                model = info.model,
-                firmwareVersion = info.firmwareVersion,
+                model = model,
+                firmwareVersion = firmwareVersion,
                 wifiObjectSizeLayout = if (normalizedModel in setOf("X-T30 III", "X-T30III")) {
                     WifiObjectSizeLayout.STANDARD
                 } else {

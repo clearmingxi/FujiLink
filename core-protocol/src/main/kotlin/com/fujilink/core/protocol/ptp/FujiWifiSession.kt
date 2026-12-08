@@ -28,6 +28,7 @@ class FujiWifiSession(
 
     private var mode = Mode.UNKNOWN
     private var preparedHandles = emptySet<UInt>()
+    internal var runHeartbeat: suspend (suspend () -> Unit) -> Unit = { command -> command() }
 
     override suspend fun setup() {
         exchangeInit()
@@ -184,14 +185,17 @@ class FujiWifiSession(
                 val wait = wire.withLock {
                     // Let the failed foreground exchange report its original link error.
                     if (channel.desynchronized) return@launch
-                    requireOpen()
-                    val remaining = KEEP_ALIVE_MS - channel.idleMs
-                    if (remaining > 0) remaining else {
-                        readEvents()
-                        KEEP_ALIVE_MS
+                    KEEP_ALIVE_MS - channel.idleMs
+                }
+                if (wait > 0) delay(wait)
+                else runHeartbeat {
+                    wire.withLock {
+                        if (!channel.desynchronized && channel.idleMs >= KEEP_ALIVE_MS) {
+                            requireOpen()
+                            readEvents()
+                        }
                     }
                 }
-                delay(wait)
             }
         }
         try {
