@@ -65,7 +65,7 @@ sealed interface TransferState {
 data class EnqueueResult(val batchId: String, val jobIds: List<String>, val duplicates: Int)
 
 /** One durable queue per application process. Commands borrow the coordinator's current session. */
-class TransferQueueManager internal constructor(
+class TransferQueueManager(
     scope: CoroutineScope,
     private val database: FujiLinkDatabase,
     private val coordinator: ConnectionCoordinator,
@@ -88,6 +88,8 @@ class TransferQueueManager internal constructor(
 
     val state = mutableState.asStateFlow()
     val progress = jobs.observe()
+
+    fun observeImportedMedia(cameraKey: String) = history.observeImportedMedia(cameraKey)
 
     init {
         scope.launch { coordinator.active.collect { wake.trySend(Unit) } }

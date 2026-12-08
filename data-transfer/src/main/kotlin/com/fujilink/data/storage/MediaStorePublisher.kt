@@ -25,12 +25,12 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-internal fun interface MediaPublisher {
+fun interface MediaPublisher {
     suspend fun publish(part: VerifiedPart, name: String, kind: MediaKind, journal: PublicationJournal): String
     suspend fun discardPending(uri: String) = Unit
 }
 
-internal class PublicationJournal(val savedUri: String?, val remember: suspend (String) -> Unit)
+class PublicationJournal(val savedUri: String?, val remember: suspend (String) -> Unit)
 
 internal class MediaStorePublisher(
     private val resolver: ContentResolver,

@@ -7,6 +7,7 @@ import com.fujilink.data.coordinator.ConnectionCoordinator
 import com.fujilink.data.coordinator.TransportMode
 import com.fujilink.data.db.CameraProfile
 import com.fujilink.data.db.FujiLinkDatabase
+import com.fujilink.data.db.ImportedMedia
 import com.fujilink.data.diag.RedactedDiagnosticLogger
 import com.fujilink.data.queue.TransferQueueManager
 import com.fujilink.data.storage.MediaStorePublisher
@@ -20,6 +21,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.Flow
 
 /** Application-owned entry point for connection, queue, cache and diagnostics. */
 class FujiLinkData(context: Context, parent: CoroutineScope) {
@@ -37,6 +39,7 @@ class FujiLinkData(context: Context, parent: CoroutineScope) {
         transferResources = { mode -> if (mode == TransportMode.WIFI) AndroidWifiLocks.transfer(app) else null },
         diagnostics = diagnostics,
     )
+    val cameraMedia = CameraMedia(connection, queue, thumbnails)
 
     private val android = AndroidCameraConnections(app, connection, profiles)
 
@@ -49,6 +52,14 @@ class FujiLinkData(context: Context, parent: CoroutineScope) {
         android.connectWifi(profiles.find(cameraKey) ?: CameraProfile(cameraKey, "FUJIFILM"))
         return cameraKey
     }
+
+    /** Discover again while keeping the key that identifies this camera's import history. */
+    suspend fun pairWifi(cameraKey: String) {
+        val saved = profiles.find(cameraKey)
+        android.connectWifi(CameraProfile(cameraKey, saved?.displayName ?: "FUJIFILM", saved?.modelName, saved?.firmwareVersion))
+    }
+
+    fun observeImportedMedia(cameraKey: String): Flow<List<ImportedMedia>> = queue.observeImportedMedia(cameraKey)
 
     /** USB permission and the stable profile identity are supplied by the caller. */
     suspend fun connectUsb(cameraKey: String, device: UsbDevice) {

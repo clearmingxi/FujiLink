@@ -65,13 +65,15 @@ class ConnectionCoordinator(
     private val mutableActive = MutableStateFlow<ReadyCamera?>(null)
     private var connection: Job? = null
     private var lastWifiRelease: TimeMark? = null
-    private var usbAttached = false
+    private val mutableUsbAttached = MutableStateFlow(false)
 
     val state = mutableState.asStateFlow()
     val handles = mutableHandles.asStateFlow()
+    val usbAttached = mutableUsbAttached.asStateFlow()
     internal val active = mutableActive.asStateFlow()
 
-    internal suspend fun connectWifi(
+    /** Platform and test transports supply the same BLE and network session factory. */
+    suspend fun connectWifi(
         cameraKey: String,
         buildLink: ((ConnectionState) -> Unit) -> FujiWifiLink,
     ) = replaceConnection {
@@ -109,7 +111,8 @@ class ConnectionCoordinator(
         }
     }
 
-    internal suspend fun connectUsb(
+    /** The caller opens a read-only PTP transport after obtaining device permission. */
+    suspend fun connectUsb(
         cameraKey: String,
         openTransport: suspend () -> PtpByteTransport,
         remember: suspend (PtpDeviceInfo?) -> Unit = {},
@@ -136,7 +139,7 @@ class ConnectionCoordinator(
     }
 
     suspend fun setUsbAttached(attached: Boolean) = lifecycle.withLock {
-        usbAttached = attached
+        mutableUsbAttached.value = attached
         if (connection?.isActive != true && mutableState.value !is ConnectionState.Error) {
             mutableState.value = restingState()
         }
@@ -149,7 +152,7 @@ class ConnectionCoordinator(
     }
 
     private fun restingState(): ConnectionState =
-        if (usbAttached) ConnectionState.UsbAttached else ConnectionState.Disconnected
+        if (usbAttached.value) ConnectionState.UsbAttached else ConnectionState.Disconnected
 
     suspend fun describe(session: ConnectionState.Ready, handle: UInt): PtpObjectInfo =
         requireCamera(session).run(SessionPriority.CATALOG_LAZY, handle) { describe(handle) }
@@ -157,13 +160,23 @@ class ConnectionCoordinator(
     suspend fun thumbnail(session: ConnectionState.Ready, handle: UInt): ByteArray =
         requireCamera(session).run(SessionPriority.CATALOG_LAZY, handle) { thumbnail(handle) }
 
+    suspend fun previewInfo(session: ConnectionState.Ready, handle: UInt): PtpObjectInfo =
+        requireCamera(session).run(SessionPriority.USER_PREVIEW) { describe(handle) }
+
+    suspend fun previewThumbnail(session: ConnectionState.Ready, handle: UInt): ByteArray =
+        requireCamera(session).run(SessionPriority.USER_PREVIEW) { thumbnail(handle) }
+
     suspend fun preview(session: ConnectionState.Ready, handle: UInt): ByteArray =
         requireCamera(session).run(SessionPriority.USER_PREVIEW) {
             when (this) {
                 is FujiWifiSession -> resizedPreview(handle)
                 is FujiUsbSession -> {
                     val info = describe(handle)
-                    if (info.kind == MediaKind.RAF) rafPreview(info) else thumbnail(handle)
+                    when (info.kind) {
+                        MediaKind.JPG -> jpegPreview(info)
+                        MediaKind.RAF -> rafPreview(info)
+                        else -> thumbnail(handle)
+                    }
                 }
             }
         }

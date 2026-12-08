@@ -31,4 +31,7 @@ interface CameraProfileDao {
 
     @Upsert
     suspend fun save(profile: CameraProfile)
+
+    @Query("DELETE FROM camera_profiles WHERE camera_key = :cameraKey")
+    suspend fun delete(cameraKey: String)
 }

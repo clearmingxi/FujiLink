@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
+import com.fujilink.core.protocol.ptp.FujiUsbSession
 import com.fujilink.core.protocol.error.FailureReason
 import com.fujilink.core.protocol.error.ProtocolFailure
 import com.fujilink.core.protocol.transfer.MediaValidation
@@ -75,8 +76,13 @@ class ThumbnailCacheManager(
         return bitmap
     }
 
-    private fun decode(bytes: ByteArray): Bitmap? {
-        if (bytes.isEmpty() || bytes.size > MAX_THUMBNAIL_BYTES) return null
+    /** Large previews share the decode budget and stay outside the thumbnail cache. */
+    suspend fun decodePreview(bytes: ByteArray): Bitmap = withContext(Dispatchers.Default) {
+        decode(bytes, FujiUsbSession.MAX_JPEG_PREVIEW_BYTES.toLong()) ?: throw ProtocolFailure(FailureReason.BAD_MEDIA)
+    }
+
+    private fun decode(bytes: ByteArray, maxEncodedBytes: Long = MAX_THUMBNAIL_BYTES): Bitmap? {
+        if (bytes.isEmpty() || bytes.size > maxEncodedBytes) return null
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
         if (options.outWidth <= 0 || options.outHeight <= 0) return null

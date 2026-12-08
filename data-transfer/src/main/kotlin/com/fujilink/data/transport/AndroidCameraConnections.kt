@@ -20,6 +20,7 @@ import com.fujilink.data.coordinator.ConnectionState
 import com.fujilink.data.coordinator.TransportMode
 import com.fujilink.data.db.CameraProfile
 import com.fujilink.data.db.CameraProfileDao
+import com.fujilink.data.diag.RedactionGuard
 
 @SuppressLint("MissingPermission")
 internal class AndroidCameraConnections(
@@ -31,6 +32,7 @@ internal class AndroidCameraConnections(
 
     suspend fun connectWifi(profile: CameraProfile) {
         var address = profile.bleAddress
+        var model = profile.modelName
         var token = profile.basicTokenBase64?.let { encoded ->
             try {
                 Base64.decode(encoded, Base64.NO_WRAP)
@@ -52,6 +54,13 @@ internal class AndroidCameraConnections(
                         } else AndroidGattTransport.cached(adapter, cachedAddress, token)
                         openBle(target, report).also { workflow ->
                             registered = workflow
+                            if (model == null) {
+                                model = try {
+                                    target.device.name?.let(RedactionGuard::model)
+                                } catch (_: SecurityException) {
+                                    null
+                                }
+                            }
                             // Recovery stays pinned to the same camera even if its first PTP open fails.
                             address = target.device.address
                             token = target.basicToken
@@ -62,8 +71,8 @@ internal class AndroidCameraConnections(
                         // Registration succeeded. Keep the address even if this association later fails.
                         profiles.save(CameraProfile(
                             cameraKey = profile.cameraKey,
-                            displayName = profile.displayName,
-                            modelName = profile.modelName,
+                            displayName = model ?: profile.displayName,
+                            modelName = model,
                             firmwareVersion = profile.firmwareVersion,
                             bleAddress = address,
                             basicTokenBase64 = token?.let { Base64.encodeToString(it, Base64.NO_WRAP) },

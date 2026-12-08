@@ -7,6 +7,7 @@ import androidx.room.Index
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import kotlinx.coroutines.flow.Flow
 
 @Entity(
     tableName = "import_history",
@@ -28,6 +29,9 @@ data class ImportedMedia(
 
 @Dao
 internal interface ImportHistoryDao {
+    @Query("SELECT * FROM import_history WHERE camera_key = :cameraKey ORDER BY published_at DESC")
+    fun observeImportedMedia(cameraKey: String): Flow<List<ImportedMedia>>
+
     @Query("SELECT * FROM import_history WHERE dedup_fingerprint = :fingerprint")
     suspend fun find(fingerprint: String): ImportedMedia?
 

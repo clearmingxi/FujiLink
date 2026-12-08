@@ -71,6 +71,8 @@ class FakeFujiCamera(
     var dropAtOffset = 512L
     var stallReplyAfter: Int? = null
     var partialReadDelayMs = 0L
+    var thumbnailJpeg: ByteArray = jpeg()
+    var resizedPreviewJpeg: ByteArray? = null
     var deviceInfoData = deviceInfo()
     var approved = true
     var failSetOn: PropertyWrite? = null
@@ -202,7 +204,7 @@ class FakeFujiCamera(
                     assertTrue(!realSize)
                 }
                 selected = null
-                reply(opcode, data = jpeg() + ByteArray(100))
+                reply(opcode, data = thumbnailJpeg + ByteArray(100))
             }
             Op.PARTIAL -> readPartial(opcode, params)
             else -> reply(opcode)
@@ -288,7 +290,7 @@ class FakeFujiCamera(
         }
         if (offset == 0L) readAtZero += handle
         val file = currentFile(handle)
-        val media = if (compression == 1u) jpeg(2 * 1024 * 1024 + 999) else file.bytes
+        val media = if (compression == 1u) resizedPreviewJpeg ?: defaultResizedPreview else file.bytes
         val end = minOf(offset + length, media.size.toLong()).toInt()
         expectedOffset = end.toLong()
         var body = if (offset < end) media.copyOfRange(offset.toInt(), end) else byteArrayOf()
@@ -346,6 +348,7 @@ class FakeFujiCamera(
 
     companion object {
         const val HANDLE = 0xF000_0001u
+        private val defaultResizedPreview by lazy { jpeg(2 * 1024 * 1024 + 999) }
 
         fun jpeg(scanBytes: Int = 32): ByteArray =
             byteArrayOf(-1, -40, -1, -31, 0, 4, -1, -39, -1, -38, 0, 2) +

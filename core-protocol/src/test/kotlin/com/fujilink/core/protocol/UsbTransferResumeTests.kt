@@ -88,6 +88,20 @@ class UsbTransferResumeTests {
     }
 
     @Test
+    fun usbJpegPreviewRejectsOversizedAndTruncatedImages() = runTest {
+        val truncated = jpeg(1_024).dropLast(2).toByteArray()
+        val camera = usb(CameraObject("DSCF0001.JPG", truncated))
+        FujiUsbSession(camera.connect()).useSession { handles ->
+            val info = describe(handles.single())
+            val oversized = info.copy(size = FujiUsbSession.MAX_JPEG_PREVIEW_BYTES + 1L)
+            assertEquals(FailureReason.PREVIEW_TOO_LARGE, assertFailsWith<ProtocolFailure> { jpegPreview(oversized) }.reason)
+            assertTrue(camera.commands.none { it.opcode == Op.PARTIAL })
+            assertEquals(FailureReason.BAD_MEDIA, assertFailsWith<ProtocolFailure> { jpegPreview(info) }.reason)
+        }
+        assertEquals(Op.CLOSE, camera.commands.last().opcode)
+    }
+
+    @Test
     fun bulkReadKeepsBufferedBytesAndToleratesZeroLengthPackets() = runTest {
         val original = jpeg(100_000)
         val camera = usb(CameraObject("DSCF0001.JPG", original), Fault.USB_ZERO_LENGTH_PACKET)

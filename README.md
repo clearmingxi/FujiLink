@@ -1,6 +1,6 @@
-# FujiLink Android · Iter-2
+# FujiLink Android · Iter-3
 
-`:core-protocol` 是独立的 JVM Kotlin 协议库。`:data-transfer` 提供 Android 连接、持久化队列、媒体发布和诊断。
+`:core-protocol` 是独立的 JVM Kotlin 协议库。`:data-transfer` 提供 Android 连接、持久化队列、媒体发布和诊断。`:feature-gallery` 包含首页、惰性相册、分层看图器、传输中心和设置页。
 
 ## 本机运行
 
@@ -9,10 +9,16 @@
 ```sh
 export JAVA_HOME="$PWD/../fujibench/android/.toolchain/jdk17/Contents/Home"
 export GRADLE_USER_HOME="$PWD/.gradle-user-home"
-./gradlew :core-protocol:test :data-transfer:testDebugUnitTest :data-transfer:lintDebug
+./gradlew :core-protocol:test :data-transfer:testDebugUnitTest :feature-gallery:testDebugUnitTest :data-transfer:lintDebug :feature-gallery:lintDebug
 ```
 
-Gradle 用户缓存位于生产工程的忽略目录。首次运行会缓存 AndroidX、KSP 和 Robolectric SDK，之后可加 `--offline`。测试报告位于两个模块的 `build/reports/tests/`，数据层 lint 报告位于 `data-transfer/build/reports/lint-results-debug.html`。
+Gradle 用户缓存位于生产工程的忽略目录。首次运行会缓存 Compose、AndroidX、KSP 和 Robolectric SDK，之后可加 `--offline`。测试报告位于各模块的 `build/reports/tests/`，两项 lint 报告位于各自模块的 `build/reports/lint-results-debug.html`。
+
+## 页面入口
+
+五个页面的 ViewModel 可直接接收同一个 `FujiLinkData`。共享的 `CameraMedia` 将相册和看图器接到同一套内存和磁盘缩略图缓存。测试可用虚拟相机传输、内存 Room 和可替换的 `MediaPublisher` 组装同一套连接与队列。
+
+相册按已读取的元数据分组和筛选，「选当天」选中该日期在当前筛选中已识别的文件。Wi-Fi 的导入历史匹配用于界面提示，提交下载由队列读取真实原图大小并核验文件身份。USB JPG 高清预览的单文件读取上限为 32 MiB。
 
 ## 数据层入口
 
