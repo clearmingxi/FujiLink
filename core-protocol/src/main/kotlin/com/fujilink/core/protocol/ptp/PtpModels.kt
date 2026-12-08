@@ -224,10 +224,16 @@ internal fun decodeHandles(bytes: ByteArray): List<UInt> {
     }
 }
 
+/**
+ * Decodes the 0xD212 event list as count:u16 followed by (code:u16, value:u32) entries.
+ *
+ * The event list is a status poll, not a transfer payload. X-T30 III fw 1.10 occasionally answers with a
+ * short tail entry (for example `01 00 2F D2 01 00 00` when the database-filename event 0xD22F changes),
+ * and a strict length check would tear down a healthy link. Entries that do not fit completely are ignored.
+ */
 internal fun decodeEvents(bytes: ByteArray): Map<Int, UInt> {
-    if (bytes.size < 2) throw badPacket()
-    val count = bytes.u16(0)
-    if (bytes.size != 2 + count * 6) throw badPacket()
+    if (bytes.size < 2) return emptyMap()
+    val count = minOf(bytes.u16(0), (bytes.size - 2) / 6)
     return (0 until count).associate { i ->
         val at = 2 + i * 6
         bytes.u16(at) to bytes.u32(at + 2)

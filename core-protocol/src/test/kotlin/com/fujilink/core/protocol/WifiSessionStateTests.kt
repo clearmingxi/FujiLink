@@ -238,6 +238,27 @@ class WifiSessionStateTests {
     }
 
     @Test
+    fun shortOrMalformedEventListNeverBreaksTheHeartbeat() = runTest {
+        // Captured from X-T30 III fw 1.10 on OnePlus 12: count=1 but only five bytes follow.
+        val observed = "01002fd2010000".chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        val camera = FakeFujiCamera()
+        session(camera).useSession {
+            for (payload in listOf(
+                observed, byteArrayOf(), byteArrayOf(0), byteArrayOf(3, 0, 0, 0xDF.toByte()),
+                byteArrayOf(0, 0, 9, 9, 9),
+            )) {
+                camera.eventsPayload = payload
+                assertTrue(keepAliveD212().isEmpty(), payload.joinToString { "%02x".format(it) })
+                assertContentEquals(jpeg(), thumbnail(HANDLE))
+            }
+            // Complete leading entries still decode when a trailing entry is cut short.
+            camera.eventsPayload = byteArrayOf(2, 0, 0, 0xDF.toByte(), 6, 0, 0, 0, 0x2F, 0xD2.toByte(), 1)
+            assertEquals(mapOf(0xDF00 to 6u), keepAliveD212())
+            assertContentEquals(jpeg(), thumbnail(HANDLE))
+        }
+    }
+
+    @Test
     fun initUsesAtMostThreeSocketsAndReleasesEveryFailedSocket() = runTest {
         val first = FakeFujiCamera(faults = setOf(Fault.INIT_TIMEOUT))
         val second = FakeFujiCamera(faults = setOf(Fault.INVALID_INIT_ACK))

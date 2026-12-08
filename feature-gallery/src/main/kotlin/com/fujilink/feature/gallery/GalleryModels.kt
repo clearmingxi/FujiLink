@@ -1,5 +1,6 @@
 package com.fujilink.feature.gallery
 
+import com.fujilink.core.protocol.error.FailureReason
 import com.fujilink.core.protocol.ptp.MediaKind
 import com.fujilink.core.protocol.ptp.PtpObjectInfo
 import com.fujilink.data.coordinator.ConnectionState
@@ -71,6 +72,15 @@ internal class ImportHistoryIndex(rows: List<ImportedMedia>) {
 
 internal fun PtpObjectInfo.isGalleryMedia(mode: TransportMode): Boolean =
     !isFolder && kind != null && (mode == TransportMode.USB || kind == MediaKind.JPG)
+
+internal fun FailureReason.isMissingVideoThumbnail(kind: MediaKind?): Boolean =
+    kind == MediaKind.MOV && this in MISSING_VIDEO_THUMBNAIL_REASONS
+
+private val MISSING_VIDEO_THUMBNAIL_REASONS = setOf(
+    FailureReason.PTP_REFUSED,
+    FailureReason.BAD_MEDIA,
+    FailureReason.UNSUPPORTED_MEDIA,
+)
 
 internal fun galleryDays(
     handles: List<UInt>,

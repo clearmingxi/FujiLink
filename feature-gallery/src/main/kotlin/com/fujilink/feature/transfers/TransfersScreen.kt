@@ -21,6 +21,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,6 +36,9 @@ import com.fujilink.feature.ui.UiErrorAction
 import com.fujilink.feature.ui.formatBytes
 import com.fujilink.feature.ui.formatRate
 import com.fujilink.feature.ui.screenInsets
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -44,10 +48,23 @@ fun TransfersScreen(
     onShare: (publishedUri: String) -> Unit,
     onErrorAction: (UiErrorAction) -> Unit,
     modifier: Modifier = Modifier,
+    onDisconnect: () -> Unit = viewModel::disconnect,
 ) {
     val ui by viewModel.state.collectAsStateWithLifecycle()
     var confirmCancel by remember { mutableStateOf(false) }
-    Scaffold(modifier = modifier, contentWindowInsets = screenInsets, topBar = { TopAppBar(title = { Text("传输中心") }) }) { insets ->
+    LaunchedEffect(viewModel) { viewModel.refreshPublishedMedia() }
+    Scaffold(
+        modifier = modifier,
+        contentWindowInsets = screenInsets,
+        topBar = {
+            TopAppBar(
+                title = { Text("传输中心") },
+                actions = {
+                    if (ui.connected) TextButton(onClick = onDisconnect) { Text("断开连接") }
+                },
+            )
+        },
+    ) { insets ->
         LazyColumn(
             Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets),
             contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -128,7 +145,14 @@ private fun TransferJobCard(
     Card {
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(row.filename, style = MaterialTheme.typography.titleMedium)
-            Text(row.status.label, style = MaterialTheme.typography.labelMedium)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(row.status.label, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
+                Text(
+                    formatTransferTimestamp(row.updatedAt),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             LinearProgressIndicator(progress = { row.progress }, modifier = Modifier.fillMaxWidth())
             if (row.total > 0) Text("${formatBytes(row.bytes)} / ${formatBytes(row.total)}", style = MaterialTheme.typography.bodySmall)
             row.error?.let { FailureCard(it, onErrorAction) }
@@ -156,3 +180,8 @@ private val JobStatus.label: String
         JobStatus.FAILED -> "传输失败"
         JobStatus.CANCELLED -> "已取消"
     }
+
+private val TRANSFER_TIME_FORMAT = DateTimeFormatter.ofPattern("MM-dd HH:mm:ss")
+
+internal fun formatTransferTimestamp(epochMs: Long, zoneId: ZoneId = ZoneId.systemDefault()): String =
+    Instant.ofEpochMilli(epochMs).atZone(zoneId).format(TRANSFER_TIME_FORMAT)

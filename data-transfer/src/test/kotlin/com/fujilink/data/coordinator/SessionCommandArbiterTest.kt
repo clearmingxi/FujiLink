@@ -1,15 +1,19 @@
 package com.fujilink.data.coordinator
 
+import java.util.concurrent.Executors
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SessionCommandArbiterTest {
@@ -90,5 +94,21 @@ class SessionCommandArbiterTest {
         download.await()
         assertEquals(listOf("catalog request", "catalog reply", "transfer request"), trace)
         arbiter.shutdown()
+    }
+
+    @Test
+    fun commandsRunOnConfiguredWorkerContextRatherThanSubmittersMainDispatcher() = runBlocking {
+        val callerThread = Thread.currentThread()
+        val ioExecutor = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "fujilink-arbiter-io") }
+        ioExecutor.asCoroutineDispatcher().use { workerDispatcher ->
+            val arbiter = SessionCommandArbiter(this, workerDispatcher)
+            try {
+                val executedOn = arbiter.submit(SessionPriority.TRANSFER_CHUNK) { Thread.currentThread() }
+                assertTrue(executedOn !== callerThread)
+                assertEquals("fujilink-arbiter-io", executedOn.name)
+            } finally {
+                arbiter.shutdown()
+            }
+        }
     }
 }

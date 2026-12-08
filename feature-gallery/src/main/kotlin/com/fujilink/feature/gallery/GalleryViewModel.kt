@@ -76,11 +76,20 @@ class GalleryViewModel(private val media: CameraMedia) : ViewModel() {
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, GalleryUiState())
 
+    private var savedScrollSessionId: UUID? = null
+    private var savedScrollIndex = 0
+    private var savedScrollOffset = 0
+
     init {
         viewModelScope.launch {
             combine(connection.state, connection.handles) { link, handles -> (link as? ConnectionState.Ready) to handles }
                 .collect { (session, handles) ->
-                    if (catalog.value.session?.sessionId != session?.sessionId) thumbnails.value = emptyMap()
+                    if (catalog.value.session?.sessionId != session?.sessionId) {
+                        thumbnails.value = emptyMap()
+                        savedScrollSessionId = session?.sessionId
+                        savedScrollIndex = 0
+                        savedScrollOffset = 0
+                    }
                     catalog.update { previous ->
                         when {
                             session == null -> Catalog()
@@ -111,6 +120,17 @@ class GalleryViewModel(private val media: CameraMedia) : ViewModel() {
         viewport.update { current -> if (current.sessionId == sessionId) Viewport() else current }
     }
 
+    fun saveScrollPosition(sessionId: UUID, index: Int, offset: Int) {
+        if (catalog.value.session?.sessionId == sessionId) {
+            savedScrollSessionId = sessionId
+            savedScrollIndex = index.coerceAtLeast(0)
+            savedScrollOffset = offset.coerceAtLeast(0)
+        }
+    }
+
+    fun scrollPosition(sessionId: UUID?): Pair<Int, Int> =
+        if (sessionId != null && sessionId == savedScrollSessionId) savedScrollIndex to savedScrollOffset else 0 to 0
+
     private suspend fun loadViewport() {
         val pending = mutableMapOf<UInt, Job>()
         var lastSession: UUID? = null
@@ -139,14 +159,17 @@ class GalleryViewModel(private val media: CameraMedia) : ViewModel() {
                 return@collect
             }
             pending.filterKeys { it !in wanted }.values.forEach(Job::cancel)
-            if (!view.scrolling) thumbnails.update { images -> images.filterKeys { it in window } }
+            // Keep loaded bitmaps across tab/viewer transitions; only trim off-screen tiles within an active viewport.
+            if (!view.scrolling && view.sessionId == session.sessionId && window.isNotEmpty()) {
+                thumbnails.update { images -> images.filterKeys { it in window } }
+            }
             if (wanted.isEmpty()) return@collect
 
             dispatch = viewModelScope.launch {
                 delay(SCROLL_SETTLE_MS)
                 for (handle in wanted) {
                     val current = catalog.value
-                    if (handle in pending || handle in current.failed || handle in thumbnails.value) continue
+                    if (handle in pending || handle in current.failed || handle in current.noThumbnail || handle in thumbnails.value) continue
                     val job = viewModelScope.launch(start = CoroutineStart.LAZY) { load(session, handle) }
                     pending[handle] = job
                     job.invokeOnCompletion { if (pending[handle] === job) pending.remove(handle) }
@@ -158,11 +181,12 @@ class GalleryViewModel(private val media: CameraMedia) : ViewModel() {
 
     private suspend fun load(session: ConnectionState.Ready, handle: UInt) {
         if (viewport.value.scrolling || viewport.value.sessionId != session.sessionId) return
+        var info: PtpObjectInfo? = null
         try {
-            val info = catalog.value.described[handle] ?: connection.describe(session, handle).also { info ->
+            info = catalog.value.described[handle] ?: connection.describe(session, handle).also { fetched ->
                 catalog.update { current ->
                     if (current.session?.sessionId == session.sessionId && handle in current.handles) {
-                        current.copy(described = current.described + (handle to info))
+                        current.copy(described = current.described + (handle to fetched))
                     } else current
                 }
             }
@@ -176,7 +200,12 @@ class GalleryViewModel(private val media: CameraMedia) : ViewModel() {
         } catch (failure: ProtocolFailure) {
             if (failure.reason != FailureReason.SESSION_LOST) {
                 catalog.update { current ->
-                    if (current.session?.sessionId == session.sessionId) current.copy(failed = current.failed + handle) else current
+                    if (current.session?.sessionId != session.sessionId) current
+                    else if (failure.reason.isMissingVideoThumbnail(info?.kind)) {
+                        current.copy(noThumbnail = current.noThumbnail + handle)
+                    } else {
+                        current.copy(failed = current.failed + handle)
+                    }
                 }
             }
         }
@@ -213,7 +242,9 @@ class GalleryViewModel(private val media: CameraMedia) : ViewModel() {
         viewModelScope.launch {
             try {
                 connection.refreshCatalog(session)
-                catalog.update { if (it.session == session) it.copy(failed = emptySet(), reload = it.reload + 1) else it }
+                catalog.update {
+                    if (it.session == session) it.copy(failed = emptySet(), noThumbnail = emptySet(), reload = it.reload + 1) else it
+                }
             } catch (failure: ProtocolFailure) {
                 controls.update { it.copy(error = UiErrorMapper.map(failure)) }
             } finally {
@@ -257,7 +288,17 @@ class GalleryViewModel(private val media: CameraMedia) : ViewModel() {
             .filter { it.media.isNotEmpty() || ui.filter == GalleryFilter.ALL }
             .flatMap { it.handles.asSequence() }.distinct().toList()
         if (cell.handle !in order) return null
-        return ViewerRequest(session, order, cell.handle, current.described)
+        val pairs = buildMap {
+            for (day in ui.days) {
+                for (item in day.cells) {
+                    if (item.media.size > 1) {
+                        val handles = item.handles
+                        for (handle in handles) put(handle, handles)
+                    }
+                }
+            }
+        }
+        return ViewerRequest(session, order, cell.handle, current.described, pairs)
     }
 
     private data class Catalog(
@@ -265,6 +306,7 @@ class GalleryViewModel(private val media: CameraMedia) : ViewModel() {
         val handles: List<UInt> = emptyList(),
         val described: Map<UInt, PtpObjectInfo> = emptyMap(),
         val failed: Set<UInt> = emptySet(),
+        val noThumbnail: Set<UInt> = emptySet(),
         val selected: List<UInt> = emptyList(),
         val filter: GalleryFilter = GalleryFilter.ALL,
         val reload: Long = 0,

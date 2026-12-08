@@ -9,7 +9,6 @@ import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
 import java.nio.channels.OverlappingFileLockException
-import java.nio.file.Files
 import kotlin.time.TimeSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -21,7 +20,7 @@ data class VerifiedPart(val file: File, val length: Long, val resumeOffset: Long
 data class TransferProgress(val bytesCommitted: Long, val totalBytes: Long, val bytesPerSecond: Double)
 
 class PartFileTransfer internal constructor(
-    private val availableSpace: (File) -> Long = { Files.getFileStore(it.toPath()).usableSpace },
+    private val availableSpace: (File) -> Long = { it.usableSpace },
     private val commitBlock: (RandomAccessFile, ByteArray) -> Unit,
 ) {
     constructor() : this(commitBlock = { file, bytes ->
@@ -79,7 +78,8 @@ class PartFileTransfer internal constructor(
         }
 
         val resume = if (previous < expectedLength) previous / BLOCK_ALIGNMENT * BLOCK_ALIGNMENT else 0L
-        requireAvailable(expectedLength - resume, availableSpace(partFile.absoluteFile.parentFile))
+        val targetDirectory = partFile.absoluteFile.parentFile ?: partFile.absoluteFile
+        requireAvailable(expectedLength - resume, availableSpace(targetDirectory))
         truncate(file, resume)
         file.seek(resume)
         onProgress(TransferProgress(resume, expectedLength, 0.0))

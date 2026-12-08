@@ -47,7 +47,7 @@ data class TransferJob(
 
 @Dao
 internal interface TransferJobDao {
-    @Query("SELECT * FROM transfer_jobs ORDER BY created_at, rowid")
+    @Query("SELECT * FROM transfer_jobs ORDER BY updated_at DESC, created_at DESC, rowid DESC")
     fun observe(): Flow<List<TransferJob>>
 
     @Query("SELECT * FROM transfer_jobs WHERE job_id = :id")
@@ -67,6 +67,18 @@ internal interface TransferJobDao {
 
     @Query("SELECT * FROM transfer_jobs WHERE status IN ('COMPLETED', 'CANCELLED')")
     suspend fun terminal(): List<TransferJob>
+
+    @Query("SELECT * FROM transfer_jobs WHERE status = 'COMPLETED'")
+    suspend fun completed(): List<TransferJob>
+
+    @Query("SELECT * FROM transfer_jobs WHERE batch_id = :batchId")
+    suspend fun forBatch(batchId: String): List<TransferJob>
+
+    @Query("DELETE FROM transfer_jobs WHERE job_id = :jobId")
+    suspend fun delete(jobId: String)
+
+    @Query("DELETE FROM transfer_jobs WHERE status = 'COMPLETED' AND dedup_fingerprint = :fingerprint")
+    suspend fun deleteCompleted(fingerprint: String)
 
     @Query(
         """UPDATE transfer_jobs SET status = 'QUEUED', error_layer = 'STORAGE_MEDIA',

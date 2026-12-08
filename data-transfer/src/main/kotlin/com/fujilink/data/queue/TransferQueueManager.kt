@@ -29,6 +29,8 @@ import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
 import java.util.UUID
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CancellationException
@@ -73,6 +75,7 @@ class TransferQueueManager(
     private val publisher: MediaPublisher,
     private val transferResources: (TransportMode) -> Closeable? = { null },
     private val diagnostics: RedactedDiagnosticLogger? = null,
+    workerContext: CoroutineContext = EmptyCoroutineContext,
 ) {
     private val jobs = database.transferJobs()
     private val history = database.importHistory()
@@ -80,6 +83,7 @@ class TransferQueueManager(
     private val partTransfer = PartFileTransfer()
     private val batches = Mutex()
     private val mutations = Mutex()
+    private val reconciling = Mutex()
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private val initialized = CompletableDeferred<Unit>()
     private val mutableState = MutableStateFlow<TransferState>(TransferState.Idle)
@@ -93,14 +97,26 @@ class TransferQueueManager(
 
     init {
         scope.launch { coordinator.active.collect { wake.trySend(Unit) } }
-        scope.launch {
+        scope.launch(workerContext) {
             try {
                 jobs.recoverInterrupted(now())
                 for (job in jobs.terminal()) purge(job)
                 initialized.complete(Unit)
+                scope.launch(workerContext) { reconcilePublishedMedia() }
                 wake.trySend(Unit)
                 var failedSession: ReadyCamera? = null
                 for (signal in wake) {
+                    (mutableState.value as? TransferState.WaitingReconnect)?.let { waiting ->
+                        val batch = jobs.forBatch(waiting.batchId)
+                        if (batch.none { it.status in IN_FLIGHT || it.status == JobStatus.QUEUED }) {
+                            mutableState.value = when {
+                                batch.any { it.status == JobStatus.PAUSED } -> TransferState.Paused(waiting.batchId)
+                                batch.any { it.status == JobStatus.FAILED } -> TransferState.PartialFailed(waiting.batchId)
+                                batch.isNotEmpty() && batch.all { it.status == JobStatus.CANCELLED } -> TransferState.Cancelled(waiting.batchId)
+                                else -> TransferState.Idle
+                            }
+                        }
+                    }
                     while (true) {
                         val camera = coordinator.active.value ?: break
                         if (camera === failedSession || camera.broken.isCompleted) break
@@ -162,8 +178,16 @@ class TransferQueueManager(
                         createdAt = created,
                     ) to original
                 }
+                val stale = verified.mapNotNull { (job, _) -> history.find(job.dedupFingerprint) }
+                    .filter { !publisher.exists(it.publishedUri) }
+                    .map { it.dedupFingerprint }
+                    .toSet()
                 val inserted = database.withTransaction {
                     buildMap {
+                        for (fingerprint in stale) {
+                            history.delete(fingerprint)
+                            jobs.deleteCompleted(fingerprint)
+                        }
                         for ((job, original) in verified) {
                             if (history.find(job.dedupFingerprint) != null || jobs.isOutstanding(job.dedupFingerprint)) continue
                             jobs.insert(job)
@@ -183,7 +207,42 @@ class TransferQueueManager(
 
     suspend fun pause(jobId: String): Boolean {
         initialized.await()
-        return mutate(jobId, PAUSABLE) { it.copy(status = JobStatus.PAUSED) } != null
+        return (mutate(jobId, PAUSABLE) { it.copy(status = JobStatus.PAUSED) } != null).also {
+            if (it) wake.trySend(Unit)
+        }
+    }
+
+    /** Removes stale import history and completed jobs whose published MediaStore target was deleted externally. */
+    suspend fun reconcilePublishedMedia() {
+        initialized.await()
+        reconciling.withLock {
+            val historyRows = try {
+                history.all()
+            } catch (_: android.database.SQLException) {
+                return
+            }
+            val completedRows = try {
+                jobs.completed()
+            } catch (_: android.database.SQLException) {
+                return
+            }
+            val checked = HashMap<String, Boolean>()
+            suspend fun isAlive(uri: String): Boolean = checked.getOrPut(uri) { publisher.exists(uri) }
+            val missingFingerprints = historyRows.filter { !isAlive(it.publishedUri) }.map { it.dedupFingerprint }
+            val missingJobIds = completedRows.filter { job ->
+                val uri = job.publishedUri
+                uri != null && !isAlive(uri)
+            }.map { it.jobId }
+            if (missingFingerprints.isEmpty() && missingJobIds.isEmpty()) return
+            try {
+                database.withTransaction {
+                    for (fingerprint in missingFingerprints) history.delete(fingerprint)
+                    for (jobId in missingJobIds) jobs.delete(jobId)
+                }
+            } catch (_: android.database.SQLException) {
+                // Best-effort cache cleanup; enqueue() also checks per item before deduplicating.
+            }
+        }
     }
 
     suspend fun cancel(jobId: String): Boolean {
@@ -209,7 +268,11 @@ class TransferQueueManager(
 
     private suspend fun runBatch(camera: ReadyCamera, queued: List<TransferJob>): Boolean {
         val batchId = queued.first().batchId
-        val preparing = queued.mapNotNull { job -> mutate(job.jobId, QUEUED) { it.copy(status = JobStatus.PREPARING) } }
+        val preparing = queued.mapNotNull { job ->
+            mutate(job.jobId, QUEUED) {
+                it.copy(status = JobStatus.PREPARING, errorLayer = null, errorCode = null, errorDetail = null)
+            }
+        }
         if (preparing.isEmpty()) return true
         mutableState.value = TransferState.Preparing(batchId)
         try {

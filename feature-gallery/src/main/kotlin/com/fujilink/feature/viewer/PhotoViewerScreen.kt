@@ -11,14 +11,17 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -33,6 +36,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -55,6 +59,7 @@ import com.fujilink.feature.ui.FailureCard
 import com.fujilink.feature.ui.UiErrorAction
 import com.fujilink.feature.ui.formatBytes
 import com.fujilink.feature.ui.screenInsets
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -67,6 +72,7 @@ fun PhotoViewerScreen(
 ) {
     val ui by viewModel.state.collectAsStateWithLifecycle()
     val pager = rememberPagerState(initialPage = viewModel.initialPage) { viewModel.pageCount }
+    val scope = rememberCoroutineScope()
     var zoom by remember(ui.page) { mutableFloatStateOf(1f) }
     LaunchedEffect(pager, viewModel) { snapshotFlow { pager.settledPage }.collect(viewModel::showPage) }
 
@@ -87,12 +93,22 @@ fun PhotoViewerScreen(
             ) { page ->
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surfaceContainerLowest) {
                     if (ui.page == page) {
-                        ZoomablePreview(ui.image, ui.info?.filename, zoom, onZoom = { zoom = it })
+                        if (ui.info?.kind == MediaKind.MOV && ui.image == null && !ui.loading && ui.error == null) {
+                            VideoPreviewUnavailable(ui.info?.filename, ui.publishedUri != null)
+                        } else {
+                            ZoomablePreview(ui.image, ui.info?.filename, zoom, onZoom = { zoom = it })
+                        }
                     }
                 }
             }
             if (ui.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-            ViewerActions(ui, viewModel::enqueueCurrent, onShare) { action ->
+            ViewerActions(
+                ui,
+                onSelectVariant = { variant -> scope.launch { pager.scrollToPage(variant.pageIndex) } },
+                onDownload = viewModel::enqueueCurrent,
+                onDownloadPair = viewModel::enqueuePair,
+                onShare = onShare,
+            ) { action ->
                 when (action) {
                     UiErrorAction.RETRY -> viewModel.retryPreview()
                     UiErrorAction.DOWNLOAD -> viewModel.enqueueCurrent()
@@ -106,16 +122,29 @@ fun PhotoViewerScreen(
 @Composable
 private fun ViewerActions(
     ui: ViewerUiState,
+    onSelectVariant: (ViewerVariant) -> Unit,
     onDownload: () -> Unit,
+    onDownloadPair: () -> Unit,
     onShare: (String) -> Unit,
     onErrorAction: (UiErrorAction) -> Unit,
 ) {
     Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (ui.variants.size > 1) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (variant in ui.variants) {
+                    FilterChip(
+                        selected = variant.selected,
+                        onClick = { onSelectVariant(variant) },
+                        label = { Text(if (variant.imported) "${variant.label} · 已导入" else variant.label) },
+                    )
+                }
+            }
+        }
         ui.info?.let { info ->
             Text(info.filename, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 val details = buildList {
-                    info.kind?.let { add(it.name) }
+                    info.kind?.let { add(it.displayLabel) }
                     ui.image?.bitmap?.let { add("${it.width} × ${it.height}") }
                     ui.knownFileSize?.let { add(formatBytes(it)) }
                 }
@@ -128,12 +157,44 @@ private fun ViewerActions(
         ui.message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = onDownload, enabled = ui.canDownload && !ui.submitting) {
-                Text(if (ui.submitting) "正在准备" else "下载原图")
+                Text(if (ui.submitting) "正在准备" else downloadActionLabel(ui.info?.kind))
+            }
+            if (ui.variants.size > 1) {
+                OutlinedButton(onClick = onDownloadPair, enabled = ui.canDownload && !ui.submitting) {
+                    Text("同时下 R+J")
+                }
             }
             OutlinedButton(onClick = { ui.publishedUri?.let(onShare) }, enabled = ui.publishedUri != null) {
                 Text("系统分享")
             }
         }
+    }
+}
+
+private fun downloadActionLabel(kind: MediaKind?): String = when (kind) {
+    MediaKind.JPG -> "下载 JPG"
+    MediaKind.RAF -> "下载 RAW"
+    MediaKind.MOV -> "下载视频"
+    null -> "下载原图"
+}
+
+@Composable
+private fun VideoPreviewUnavailable(filename: String?, alreadySaved: Boolean) {
+    Column(
+        Modifier.fillMaxSize().padding(24.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(filename.orEmpty(), style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(8.dp))
+        Text("相机端暂不支持直接提取或播放该视频预览", style = MaterialTheme.typography.bodyMedium)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            if (alreadySaved) "视频已保存到手机，可点击下方「系统分享」或打开系统相册播放。"
+            else "点击下方「下载视频」保存到手机后即可在系统相册中播放。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 

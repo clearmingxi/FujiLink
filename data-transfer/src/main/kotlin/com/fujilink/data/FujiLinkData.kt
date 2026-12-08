@@ -18,6 +18,7 @@ import com.fujilink.data.transport.AndroidWifiLocks
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
@@ -32,12 +33,15 @@ class FujiLinkData(context: Context, parent: CoroutineScope) {
 
     val profiles = database.cameraProfiles()
     val diagnostics = RedactedDiagnosticLogger(database)
-    val connection = ConnectionCoordinator(scope, diagnostics, romLabel = "Android ${Build.VERSION.RELEASE}")
+    val connection = ConnectionCoordinator(
+        scope, diagnostics, romLabel = "Android ${Build.VERSION.RELEASE}", ioContext = Dispatchers.IO,
+    )
     val thumbnails = ThumbnailCacheManager(app)
     val queue = TransferQueueManager(
         scope, database, connection, File(app.filesDir, "part"), MediaStorePublisher(app),
         transferResources = { mode -> if (mode == TransportMode.WIFI) AndroidWifiLocks.transfer(app) else null },
         diagnostics = diagnostics,
+        workerContext = Dispatchers.IO,
     )
     val cameraMedia = CameraMedia(connection, queue, thumbnails)
 

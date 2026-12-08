@@ -113,6 +113,30 @@ class MediaStorePublisherTest {
         assertEquals(1, provider.rows.size)
     }
 
+    @Test
+    fun existsTracksMediaStorePresenceAndRejectsTrashedDeletedOrMissingBackingFile() = runBlocking<Unit> {
+        val publisher = MediaStorePublisher(resolver) { 200_000_000L }
+        val trashedUri = publisher.publish(part(6), "DSCF0009.JPG", MediaKind.JPG, PublicationJournal(null) {})
+        val deletedUri = publisher.publish(part(7), "DSCF0010.JPG", MediaKind.JPG, PublicationJournal(null) {})
+        val orphanedUri = publisher.publish(part(8), "DSCF0011.JPG", MediaKind.JPG, PublicationJournal(null) {})
+        assertTrue(publisher.exists(trashedUri))
+        assertTrue(publisher.exists(deletedUri))
+        assertTrue(publisher.exists(orphanedUri))
+
+        // Android Photos Trash keeps the MediaStore row at its item URI with IS_TRASHED = 1.
+        provider.rows.getValue(Uri.parse(trashedUri)).trashed = true
+        assertFalse(publisher.exists(trashedUri))
+
+        // Removing the backing file without updating MediaStore must also invalidate existence.
+        assertTrue(provider.rows.getValue(Uri.parse(orphanedUri)).file.delete())
+        assertFalse(publisher.exists(orphanedUri))
+
+        provider.allowExternalDelete = true
+        assertEquals(1, resolver.delete(Uri.parse(deletedUri), null, null))
+        assertFalse(publisher.exists(deletedUri))
+        assertFalse(publisher.exists("not-a-content-uri"))
+    }
+
     private suspend fun part(marker: Int): VerifiedPart {
         val bytes = ByteArray(1_000) { marker.toByte() }
         return VerifiedPart(temporary.newFile().apply { writeBytes(bytes) }, bytes.size.toLong(), 0,
@@ -126,6 +150,7 @@ class MediaStorePublisherTest {
             val mime: String,
             val file: File,
             var pending: Boolean,
+            var trashed: Boolean = false,
             var writtenWhilePending: Boolean = false,
         )
 
@@ -133,6 +158,7 @@ class MediaStorePublisherTest {
         val attemptedPaths = mutableListOf<String>()
         var rejectRafImages = false
         var renameOnPublish: String? = null
+        var allowExternalDelete = false
         private var id = 0L
 
         override fun onCreate() = true
@@ -171,6 +197,7 @@ class MediaStorePublisherTest {
                         MediaStore.MediaColumns._ID -> ContentUris.parseId(key)
                         MediaStore.MediaColumns.DISPLAY_NAME -> row.name
                         MediaStore.MediaColumns.IS_PENDING -> if (row.pending) 1 else 0
+                        MediaStore.MediaColumns.IS_TRASHED -> if (row.trashed) 1 else 0
                         else -> error("unexpected projection")
                     }
                 })
@@ -204,7 +231,7 @@ class MediaStorePublisherTest {
 
         override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int {
             val row = rows[uri] ?: return 0
-            assertTrue(row.pending)
+            if (!allowExternalDelete) assertTrue(row.pending)
             rows.remove(uri)
             row.file.delete()
             return 1

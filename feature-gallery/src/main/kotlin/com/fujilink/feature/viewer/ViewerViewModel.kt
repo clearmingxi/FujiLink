@@ -15,6 +15,7 @@ import com.fujilink.data.coordinator.TransportMode
 import com.fujilink.data.db.JobStatus
 import com.fujilink.feature.gallery.ImportHistoryIndex
 import com.fujilink.feature.gallery.isGalleryMedia
+import com.fujilink.feature.gallery.isMissingVideoThumbnail
 import com.fujilink.feature.ui.UiError
 import com.fujilink.feature.ui.UiErrorMapper
 import kotlinx.coroutines.coroutineScope
@@ -33,6 +34,7 @@ data class ViewerRequest(
     val handles: List<UInt>,
     val startHandle: UInt,
     val described: Map<UInt, PtpObjectInfo> = emptyMap(),
+    val pairs: Map<UInt, List<UInt>> = emptyMap(),
 ) {
     init {
         require(startHandle in handles)
@@ -42,11 +44,29 @@ data class ViewerRequest(
 enum class PreviewLevel { L1, L2, L3 }
 data class ViewerImage(val bitmap: Bitmap, val level: PreviewLevel)
 
+data class ViewerVariant(
+    val handle: UInt,
+    val pageIndex: Int,
+    val kind: MediaKind,
+    val selected: Boolean,
+    val imported: Boolean,
+) {
+    val label: String get() = kind.displayLabel
+}
+
+internal val MediaKind.displayLabel: String
+    get() = when (this) {
+        MediaKind.JPG -> "JPG"
+        MediaKind.RAF -> "RAW"
+        MediaKind.MOV -> "视频"
+    }
+
 data class ViewerUiState(
     val page: Int,
     val info: PtpObjectInfo? = null,
     val image: ViewerImage? = null,
     val loading: Boolean = true,
+    val variants: List<ViewerVariant> = emptyList(),
     val imported: Boolean = false,
     val publishedUri: String? = null,
     val knownFileSize: Long? = null,
@@ -71,8 +91,30 @@ class ViewerViewModel(private val media: CameraMedia, private val request: Viewe
 
     val state = combine(frame, controls, history, media.queue.progress, media.connection.state) { frame, controls, history, jobs, link ->
         val info = frame.info
+        val currentHandle = info?.handle ?: request.handles[frame.page]
         val imported = info?.let { history.matches(session, it) }.orEmpty()
-        val verifiedJob = jobs.firstOrNull { it.jobId == controls.submitted[info?.handle] && it.status == JobStatus.COMPLETED }
+        val verifiedJob = jobs.firstOrNull { job ->
+            job.status == JobStatus.COMPLETED && (
+                job.jobId == controls.submitted[info?.handle] ||
+                    (job.batchId in controls.submittedBatches && job.sessionHandle == info?.handle?.toLong())
+                )
+        }
+        val variants = request.pairs[currentHandle].orEmpty().mapNotNull { variantHandle ->
+            val variantInfo = described[variantHandle] ?: return@mapNotNull null
+            val variantKind = variantInfo.kind ?: return@mapNotNull null
+            val pageIndex = request.handles.indexOf(variantHandle).takeIf { it >= 0 } ?: return@mapNotNull null
+            val variantImported = history.matches(session, variantInfo).isNotEmpty() ||
+                jobs.any { job ->
+                    job.status == JobStatus.COMPLETED && (
+                        job.jobId == controls.submitted[variantHandle] ||
+                            (job.batchId in controls.submittedBatches && job.sessionHandle == variantHandle.toLong())
+                        )
+                }
+            ViewerVariant(
+                handle = variantHandle, pageIndex = pageIndex, kind = variantKind,
+                selected = variantHandle == currentHandle, imported = variantImported,
+            )
+        }.takeIf { it.size > 1 }.orEmpty()
         // Wi-Fi catalog matches can be ambiguous. Share a confirmed publication, or an exact USB match with a timestamp.
         val publishedUri = verifiedJob?.publishedUri ?: if (session.mode == TransportMode.USB && !info?.captureDate.isNullOrEmpty()) {
             imported.singleOrNull()?.publishedUri
@@ -80,6 +122,7 @@ class ViewerViewModel(private val media: CameraMedia, private val request: Viewe
         val connected = (link as? ConnectionState.Ready)?.sessionId == session.sessionId
         ViewerUiState(
             page = frame.page, info = info, image = frame.image, loading = frame.loading,
+            variants = variants,
             imported = imported.isNotEmpty() || verifiedJob != null,
             publishedUri = publishedUri,
             knownFileSize = verifiedJob?.expectedSize ?: info?.size?.takeIf { session.mode == TransportMode.USB },
@@ -131,7 +174,7 @@ class ViewerViewModel(private val media: CameraMedia, private val request: Viewe
                     thumbnail.cancel()
                 } else {
                     thumbnail.join()
-                    thumbnailFailure?.let { throw it }
+                    thumbnailFailure?.takeUnless { it.reason.isMissingVideoThumbnail(info.kind) }?.let { throw it }
                 }
             }
         } catch (failure: ProtocolFailure) {
@@ -144,16 +187,34 @@ class ViewerViewModel(private val media: CameraMedia, private val request: Viewe
     fun enqueueCurrent() {
         val current = frame.value
         val info = current.info?.takeIf { it.isGalleryMedia(session.mode) } ?: return
+        enqueueHandles(listOf(info.handle), current.page)
+    }
+
+    fun enqueuePair() {
+        val current = frame.value
+        val pair = state.value.variants.map { it.handle }.filter { handle ->
+            described[handle]?.isGalleryMedia(session.mode) == true
+        }
+        if (pair.isNotEmpty()) enqueueHandles(pair, current.page)
+    }
+
+    private fun enqueueHandles(handles: List<UInt>, feedbackPage: Int) {
         if (controls.value.submitting || !state.value.connected) return
-        controls.update { it.copy(submitting = true, feedbackPage = current.page, message = null, error = null) }
+        controls.update { it.copy(submitting = true, feedbackPage = feedbackPage, message = null, error = null) }
         viewModelScope.launch {
             try {
-                val result = media.queue.enqueue(session, listOf(info.handle))
-                val job = result.jobIds.singleOrNull()
+                val result = media.queue.enqueue(session, handles)
+                val matched = if (result.jobIds.size == handles.size) handles.zip(result.jobIds).toMap() else emptyMap()
+                val message = when {
+                    result.jobIds.isEmpty() -> "所选项目已导入或正在排队"
+                    result.duplicates == 0 -> "已将 ${result.jobIds.size} 项加入传输队列"
+                    else -> "已加入 ${result.jobIds.size} 项，${result.duplicates} 项已导入或正在排队"
+                }
                 controls.update {
                     it.copy(
-                        submitted = if (job == null) it.submitted else it.submitted + (info.handle to job),
-                        message = if (job == null) "这项已导入或正在排队" else "已加入传输队列",
+                        submitted = it.submitted + matched,
+                        submittedBatches = if (result.jobIds.isEmpty()) it.submittedBatches else it.submittedBatches + result.batchId,
+                        message = message,
                     )
                 }
             } catch (failure: ProtocolFailure) {
@@ -173,6 +234,7 @@ class ViewerViewModel(private val media: CameraMedia, private val request: Viewe
     )
     private data class Controls(
         val submitting: Boolean = false, val submitted: Map<UInt, String> = emptyMap(),
+        val submittedBatches: Set<String> = emptySet(),
         val feedbackPage: Int? = null, val message: String? = null, val error: UiError? = null,
     )
 

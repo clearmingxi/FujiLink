@@ -88,6 +88,7 @@ class MainActivity : ComponentActivity() {
         updateWirelessPermission()
         container.usb.refresh()
         container.foreground.startIfNeeded()
+        lifecycleScope.launch { container.data.queue.reconcilePublishedMedia() }
     }
 
     private fun withWirelessPermission(action: WirelessAction?) {

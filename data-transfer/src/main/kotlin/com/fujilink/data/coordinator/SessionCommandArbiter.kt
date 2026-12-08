@@ -2,6 +2,8 @@ package com.fujilink.data.coordinator
 
 import com.fujilink.core.protocol.error.FailureReason
 import com.fujilink.core.protocol.error.ProtocolFailure
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -17,7 +19,10 @@ import kotlinx.coroutines.withContext
 enum class SessionPriority { CONTROL, TRANSFER_CHUNK, USER_PREVIEW, CATALOG_LAZY }
 
 /** One worker owns ready-session commands. An issued command runs to a reply if its requester leaves. */
-class SessionCommandArbiter(scope: CoroutineScope) {
+class SessionCommandArbiter(
+    scope: CoroutineScope,
+    workerContext: CoroutineContext = EmptyCoroutineContext,
+) {
     private val mutex = Mutex()
     private val queues = SessionPriority.entries.associateWith { ArrayDeque<Request<*>>() }
     private val work = Channel<Unit>(Channel.CONFLATED)
@@ -25,7 +30,7 @@ class SessionCommandArbiter(scope: CoroutineScope) {
     private var previewTurn = false
     private var visibleCatalog: Set<UInt>? = null
     private var closed = false
-    private val worker = scope.launch {
+    private val worker = scope.launch(workerContext) {
         try {
             for (signal in work) {
                 while (true) {

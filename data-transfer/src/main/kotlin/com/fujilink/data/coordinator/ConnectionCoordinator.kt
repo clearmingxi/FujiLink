@@ -17,6 +17,8 @@ import com.fujilink.data.diag.DiagnosticKind
 import com.fujilink.data.diag.DiagnosticStage
 import com.fujilink.data.diag.RedactedDiagnosticLogger
 import java.util.UUID
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CompletableDeferred
@@ -30,6 +32,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 enum class TransportMode { WIFI, USB }
 
@@ -58,6 +61,7 @@ class ConnectionCoordinator(
     private val diagnostics: RedactedDiagnosticLogger? = null,
     private val clock: TimeSource = TimeSource.Monotonic,
     private val romLabel: String? = null,
+    private val ioContext: CoroutineContext = EmptyCoroutineContext,
 ) {
     private val lifecycle = Mutex()
     private val mutableState = MutableStateFlow<ConnectionState>(ConnectionState.Disconnected)
@@ -84,7 +88,7 @@ class ConnectionCoordinator(
             lastWifiRelease?.let { delay(5_000L - it.elapsedNow().inWholeMilliseconds) }
             val failure = try {
                 coroutineScope {
-                    val arbiter = SessionCommandArbiter(this)
+                    val arbiter = SessionCommandArbiter(this, ioContext)
                     try {
                         link.useSession(
                             onWifiWaking = { attempt.move(ConnectionState.WifiWaking) },
@@ -120,17 +124,19 @@ class ConnectionCoordinator(
         val attempt = Attempt()
         attempt.move(ConnectionState.SessionOpening(TransportMode.USB))
         try {
-            FujiUsbSession(openTransport()).useSession { handles ->
-                val deviceInfo = try {
-                    getDeviceInfo()
-                } catch (failure: ProtocolFailure) {
-                    if (failure.reason != FailureReason.PTP_REFUSED) throw failure
-                    null
-                }
-                remember(deviceInfo)
-                coroutineScope {
-                    val arbiter = SessionCommandArbiter(this)
-                    holdReady(attempt, cameraKey, TransportMode.USB, this@useSession, handles, arbiter, deviceInfo)
+            withContext(ioContext) {
+                FujiUsbSession(openTransport()).useSession { handles ->
+                    val deviceInfo = try {
+                        getDeviceInfo()
+                    } catch (failure: ProtocolFailure) {
+                        if (failure.reason != FailureReason.PTP_REFUSED) throw failure
+                        null
+                    }
+                    remember(deviceInfo)
+                    coroutineScope {
+                        val arbiter = SessionCommandArbiter(this, ioContext)
+                        holdReady(attempt, cameraKey, TransportMode.USB, this@useSession, handles, arbiter, deviceInfo)
+                    }
                 }
             }
         } catch (failure: ProtocolFailure) {

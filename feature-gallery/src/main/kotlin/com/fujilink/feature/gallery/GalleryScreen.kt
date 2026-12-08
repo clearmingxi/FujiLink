@@ -11,11 +11,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -40,8 +42,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -91,11 +95,25 @@ fun GalleryScreen(
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val sessionId = ui.session?.sessionId
     val mode = ui.session?.mode
-    val grid = rememberLazyGridState()
+    val (initialIndex, initialOffset) = remember(sessionId) { viewModel.scrollPosition(sessionId) }
+    val grid = key(sessionId) {
+        rememberLazyGridState(
+            initialFirstVisibleItemIndex = initialIndex,
+            initialFirstVisibleItemScrollOffset = initialOffset,
+        )
+    }
     var selecting by rememberSaveable(sessionId?.toString()) { mutableStateOf(false) }
     var linkDetails by remember { mutableStateOf(false) }
     val latestDays by rememberUpdatedState(ui.days)
     val selectionOrder = remember(ui.selected) { ui.selected.withIndex().associate { it.value to it.index + 1 } }
+
+    DisposableEffect(sessionId, grid, viewModel) {
+        onDispose {
+            if (sessionId != null) {
+                viewModel.saveScrollPosition(sessionId, grid.firstVisibleItemIndex, grid.firstVisibleItemScrollOffset)
+            }
+        }
+    }
 
     LaunchedEffect(viewModel, sessionId, ui.filter, grid, lifecycle) {
         if (sessionId == null) return@LaunchedEffect
@@ -103,11 +121,14 @@ fun GalleryScreen(
             try {
                 snapshotFlow {
                     val layout = grid.layoutInfo
-                    Triple(grid.isScrollInProgress, layout.viewportSize, layout.visibleItemsInfo.any { it.key is Long })
+                    val visibleKeys = if (grid.isScrollInProgress) emptySet()
+                    else layout.visibleItemsInfo.mapNotNull { it.key as? Long }.toSet()
+                    Triple(grid.isScrollInProgress, layout.viewportSize, visibleKeys)
                 }.collect { (scrolling, _, _) ->
                     if (!scrolling) withFrameNanos { }
-                    val visible = grid.layoutInfo.visibleItemsInfo.mapNotNull { (it.key as? Long)?.toUInt() }.toSet()
-                    // Metadata may move a placeholder between sections. A gesture or size change starts the next window.
+                    val visible = if (grid.isScrollInProgress) emptySet()
+                    else grid.layoutInfo.visibleItemsInfo.mapNotNull { (it.key as? Long)?.toUInt() }.toSet()
+                    // Re-evaluate after layout settles so resolved sections never strand blank placeholders on screen.
                     val handles = latestDays.asSequence().flatMap { it.cells.asSequence() }
                         .filter { it.handle in visible }.flatMap { it.handles.asSequence() }.toList()
                     viewModel.updateViewport(sessionId, handles, grid.isScrollInProgress)
@@ -257,6 +278,9 @@ private fun GalleryGrid(
         ) {
             if (days.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
                 Text("这个筛选下没有照片或视频", Modifier.padding(16.dp))
+            } else item(key = "top_anchor", span = { GridItemSpan(maxLineSpan) }, contentType = "anchor") {
+                // Keep index 0 anchored at the top when resolved date sections insert above "待读取".
+                Spacer(Modifier.height(1.dp))
             }
             for (day in days) {
                 item(key = day.label, span = { GridItemSpan(maxLineSpan) }, contentType = "date") {

@@ -76,14 +76,14 @@ class FujiBleWorkflow(
             ) throw ProtocolFailure(FailureReason.BLE_GATT_FAILED)
             val bssid = if (gatt.has(FujiGatt.AP_ADDRESS)) decodeAddress(gatt.read(FujiGatt.AP_ADDRESS)) else null
 
-            repeat(3) { attempt ->
-                gatt.drain(FujiGatt.AP_STATE)
+            gatt.drain(FujiGatt.AP_STATE)
+            for (attempt in 0..BUSY_BACKOFF_MS.size) {
                 gatt.write(FujiGatt.LAUNCH, u16Bytes(3))
                 if (awaitApReady()) {
                     delay(1_500)
                     return@gattOperation CameraWifiCredentials(ssid, password, bssid)
                 }
-                if (attempt < 2) delay(200)
+                if (attempt < BUSY_BACKOFF_MS.size) delay(BUSY_BACKOFF_MS[attempt])
             }
             throw ProtocolFailure(FailureReason.AP_NOT_READY)
         }
@@ -132,5 +132,6 @@ class FujiBleWorkflow(
         const val CLIENT_NAME = "FujiLink"
         private val MAC = Regex("(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}")
         private val REGISTRATION_CCCDS = listOf(FujiGatt.TRANSFER_STATE, FujiGatt.TIME_SYNC_REQUEST, FujiGatt.LOCATION_REQUEST)
+        private val BUSY_BACKOFF_MS = longArrayOf(200L, 400L, 600L, 800L, 1_000L, 1_000L, 1_000L, 1_000L, 1_000L)
     }
 }

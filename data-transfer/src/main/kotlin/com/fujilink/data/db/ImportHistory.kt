@@ -32,8 +32,14 @@ internal interface ImportHistoryDao {
     @Query("SELECT * FROM import_history WHERE camera_key = :cameraKey ORDER BY published_at DESC")
     fun observeImportedMedia(cameraKey: String): Flow<List<ImportedMedia>>
 
+    @Query("SELECT * FROM import_history")
+    suspend fun all(): List<ImportedMedia>
+
     @Query("SELECT * FROM import_history WHERE dedup_fingerprint = :fingerprint")
     suspend fun find(fingerprint: String): ImportedMedia?
+
+    @Query("DELETE FROM import_history WHERE dedup_fingerprint = :fingerprint")
+    suspend fun delete(fingerprint: String)
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun record(media: ImportedMedia)

@@ -76,6 +76,8 @@ class FakeFujiCamera(
     var deviceInfoData = deviceInfo()
     var approved = true
     var failSetOn: PropertyWrite? = null
+    /** Raw 0xD212 reply bytes for the next polls; null keeps the well-formed approved event list. */
+    var eventsPayload: ByteArray? = null
 
     private var initialized = mode == Mode.USB
     private var detached = false
@@ -234,7 +236,7 @@ class FakeFujiCamera(
         val data = when (property) {
             Prop.EVENTS -> {
                 selected = null
-                leBuffer(8).putShort(1).putShort(0xDF00.toShort()).putInt(if (approved) 6 else 0).array()
+                eventsPayload ?: leBuffer(8).putShort(1).putShort(0xDF00.toShort()).putInt(if (approved) 6 else 0).array()
             }
             Prop.VIEW_VERSION -> u16Bytes(3)
             Prop.OBJECT_COUNT -> u16Bytes(files.size)

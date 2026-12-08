@@ -75,12 +75,21 @@ class TransferForegroundTest {
 
             shadowOf(app).grantPermissions(POST_NOTIFICATIONS)
             openAllowed.complete(Unit)
-            main.idleFor(Duration.ofSeconds(1))
-            val updated = assertNotNull(shadowOf(manager).getNotification(FujiTransferForegroundService.NOTIFICATION_ID))
-            assertEquals(app.getString(R.string.notification_connected_usb), updated.extras.getCharSequence(Notification.EXTRA_TITLE))
+            val updated = awaitMain(main) {
+                shadowOf(manager).getNotification(FujiTransferForegroundService.NOTIFICATION_ID)
+                    ?.takeIf {
+                        it.extras.getCharSequence(Notification.EXTRA_TITLE) ==
+                            app.getString(R.string.notification_connected_usb)
+                    }
+            }
+            assertNotNull(updated)
 
             scope.launch { connection.onUsbDetached() }
-            main.idleFor(Duration.ofSeconds(1))
+            awaitMain(main) {
+                (shadow.isStoppedBySelf &&
+                    shadowOf(manager).getNotification(FujiTransferForegroundService.NOTIFICATION_ID) == null &&
+                    connection.state.value is ConnectionState.Error).takeIf { it }
+            }
             assertTrue(shadow.isStoppedBySelf)
             assertTrue(shadow.getNotificationShouldRemoved())
             assertNull(shadowOf(manager).getNotification(FujiTransferForegroundService.NOTIFICATION_ID))

@@ -281,6 +281,46 @@ class UsbTransferResumeTests {
     }
 
     @Test
+    fun defaultSpaceCheckUsesDirectoryUsableSpaceWithoutFileStoreLookupAndHonorsExactThreshold() = runTest {
+        val bytes = jpeg(1_400)
+        val folder = Files.createTempDirectory("fujilink-space-test-").toFile()
+        val part = File(folder, "nested.part")
+        try {
+            val camera = usb(CameraObject("DSCF0001.JPG", bytes))
+            assertTrue(folder.usableSpace >= bytes.size.toLong())
+            FujiUsbSession(camera.connect()).useSession {
+                val done = PartFileTransfer().receive(part, MediaKind.JPG, bytes.size.toLong(), 1024) { offset, count ->
+                    readPartial(it.single(), offset, count)
+                }
+                assertEquals(bytes.size.toLong(), done.length)
+                assertContentEquals(bytes, part.readBytes())
+            }
+
+            part.writeBytes(bytes.copyOf(512))
+            val remaining = bytes.size - 512L
+            val tooTight = PartFileTransfer(availableSpace = { remaining - 1L }, commitBlock = { _, _ -> error("unexpected write") })
+            assertEquals(FailureReason.STORAGE_LOW, assertFailsWith<ProtocolFailure> {
+                tooTight.receive(part, MediaKind.JPG, bytes.size.toLong(), 1024) { _, _ -> error("unexpected read") }
+            }.reason)
+
+            val fresh = usb(CameraObject("DSCF0001.JPG", bytes))
+            FujiUsbSession(fresh.connect()).useSession {
+                val exact = PartFileTransfer(availableSpace = { remaining }, commitBlock = { file, block ->
+                    file.write(block)
+                    file.fd.sync()
+                }).receive(part, MediaKind.JPG, bytes.size.toLong(), 1024) { offset, count ->
+                    readPartial(it.single(), offset, count)
+                }
+                assertEquals(512L, exact.resumeOffset)
+                assertContentEquals(bytes, part.readBytes())
+            }
+        } finally {
+            part.delete()
+            folder.delete()
+        }
+    }
+
+    @Test
     fun cancellationDuringAnExchangeStillWritesCloseInNonCancellableCleanup() = runTest {
         val camera = usb(CameraObject("DSCF0001.JPG", jpeg(2_000))).apply { stallReplyAfter = Op.PARTIAL }
         val job = launch { FujiUsbSession(camera.connect()).useSession { readPartial(it.single(), 0, 512) } }

@@ -60,6 +60,31 @@ class BleWifiLinkTests {
     }
 
     @Test
+    fun wakeSurvivesMultiSecondInitialApBusyStateAndStillFailsWhenCameraStaysBusy() = runTest {
+        val adapter = FakeGattTransport { currentTime }
+        val ble = FujiBleWorkflow(adapter)
+        ble.register()
+
+        adapter.apStatus.clear()
+        repeat(5) { adapter.apStatus.addLast(u16Bytes(0x8000)) }
+        adapter.apStatus.addLast(u16Bytes(0x8001))
+        val credentials = ble.wake()
+        assertTrue(credentials.hidden)
+        assertEquals(6, adapter.writes.count { it.first == FujiGatt.LAUNCH })
+        assertEquals(300L + 200L + 400L + 600L + 800L + 1_000L + 1_500L, currentTime)
+
+        val permanentlyBusy = FakeGattTransport { currentTime }.apply {
+            apStatus.clear()
+            repeat(12) { apStatus.addLast(u16Bytes(0x8000)) }
+        }
+        val failing = FujiBleWorkflow(permanentlyBusy)
+        failing.register()
+        val failure = assertFailsWith<ProtocolFailure> { failing.wake() }
+        assertEquals(FailureReason.AP_NOT_READY, failure.reason)
+        assertEquals(10, permanentlyBusy.writes.count { it.first == FujiGatt.LAUNCH })
+    }
+
+    @Test
     fun secureRegistrationFailsIfRequiredCccdIsMissingAndBasicProfileKeepsTokenFlow() = runTest {
         val secure = FakeGattTransport().apply { missingCharacteristic = FujiGatt.LOCATION_REQUEST }
         val error = assertFailsWith<ProtocolFailure> { FujiBleWorkflow(secure).register() }

@@ -8,10 +8,12 @@ import com.fujilink.core.protocol.ble.FujiGatt
 import com.fujilink.core.protocol.profile.CameraCapabilityProfile
 import com.fujilink.core.protocol.ptp.AssociatedCameraNetwork
 import com.fujilink.core.protocol.ptp.FujiWifiLink
+import com.fujilink.core.protocol.ptp.MediaKind
 import com.fujilink.core.protocol.ptp.PtpByteTransport
 import com.fujilink.core.protocol.ptp.PtpObjectInfo
 import com.fujilink.core.protocol.ptp.WifiSocketRequest
 import com.fujilink.core.protocol.transfer.MediaValidation
+import com.fujilink.core.protocol.transfer.VerifiedPart
 import com.fujilink.data.coordinator.ConnectionCoordinator
 import com.fujilink.data.coordinator.ConnectionState
 import com.fujilink.data.coordinator.TransportMode
@@ -20,6 +22,7 @@ import com.fujilink.data.db.JobStatus
 import com.fujilink.data.db.TransferJob
 import com.fujilink.data.dedup.FiveFieldDedupEngine
 import com.fujilink.data.storage.MediaPublisher
+import com.fujilink.data.storage.PublicationJournal
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -242,6 +245,124 @@ class TransferQueueIntegrationTest {
             } finally {
                 releaseRead.complete(Unit)
                 owner.close()
+            }
+        }
+    }
+
+    @Test
+    fun externallyDeletedMediaIsReconciledAndAllowsRedownloadWhileInterruptedErrorsClearOnPreparing() = runBlocking<Unit> {
+        withTimeout(20_000L) {
+            val context = RuntimeEnvironment.getApplication()
+            val name = "deleted-media-reconcile.db"
+            context.deleteDatabase(name)
+            val aliveObj = FakeFujiCamera.CameraObject("DSCF0001.JPG", FakeFujiCamera.jpeg(1_500))
+            val deletedObj = FakeFujiCamera.CameraObject("DSCF0002.JPG", FakeFujiCamera.jpeg(1_700))
+            val parts = temporary.newFolder("reconcile-parts")
+            val aliveUris = mutableSetOf<String>()
+            val publisher = object : MediaPublisher {
+                private var count = 0
+                override suspend fun publish(part: VerifiedPart, name: String, kind: MediaKind, journal: PublicationJournal): String {
+                    val uri = "content://transfer-test/${++count}"
+                    aliveUris += uri
+                    journal.remember(uri)
+                    return uri
+                }
+
+                override suspend fun exists(uri: String): Boolean = uri in aliveUris
+            }
+            val database = Room.databaseBuilder(context, FujiLinkDatabase::class.java, name).build()
+            val lifetime = SupervisorJob(coroutineContext[Job])
+            val scope = CoroutineScope(lifetime + Dispatchers.Default)
+            val connection = ConnectionCoordinator(scope)
+            val queue = TransferQueueManager(scope, database, connection, parts, publisher)
+            val camera = FakeFujiCamera(mapOf(1u to aliveObj, 2u to deletedObj), mode = FakeFujiCamera.Mode.USB)
+            try {
+                connection.connectUsb("camera", openTransport = camera::connect)
+                val ready = connection.state.filterIsInstance<ConnectionState.Ready>().first()
+                val first = queue.enqueue(ready, listOf(1u, 2u))
+                assertEquals(2, first.jobIds.size)
+                val completed = queue.progress.first { jobs ->
+                    first.jobIds.all { id -> jobs.any { it.jobId == id && it.status == JobStatus.COMPLETED } }
+                }
+                val deletedJob = completed.single { it.fileName == deletedObj.name }
+                aliveUris.remove(deletedJob.publishedUri)
+
+                // Reconcile drops only the deleted row from both import_history and completed jobs.
+                queue.reconcilePublishedMedia()
+                val remaining = queue.progress.first { jobs -> jobs.none { it.jobId == deletedJob.jobId } }
+                assertEquals(listOf(aliveObj.name), remaining.map { it.fileName })
+                assertEquals(1, queue.observeImportedMedia("camera").first().size)
+
+                // Re-enqueuing both skips only the still-present photo and re-downloads the deleted one.
+                val redownload = queue.enqueue(ready, listOf(1u, 2u))
+                assertEquals(1, redownload.duplicates)
+                assertEquals(1, redownload.jobIds.size)
+                queue.progress.first { jobs ->
+                    redownload.jobIds.all { id -> jobs.any { it.jobId == id && it.status == JobStatus.COMPLETED } }
+                }
+
+                // Also verify enqueue clears stale history directly even before reconcilePublishedMedia runs.
+                val secondDeleted = queue.progress.first().single { it.jobId == redownload.jobIds.single() }
+                aliveUris.remove(secondDeleted.publishedUri)
+                val immediate = queue.enqueue(ready, listOf(2u))
+                assertEquals(0, immediate.duplicates)
+                assertEquals(1, immediate.jobIds.size)
+                queue.progress.first { jobs ->
+                    immediate.jobIds.all { id -> jobs.any { it.jobId == id && it.status == JobStatus.COMPLETED } }
+                }
+            } finally {
+                connection.disconnect()
+                lifetime.cancelAndJoin()
+                database.close()
+                context.deleteDatabase(name)
+            }
+        }
+    }
+
+    @Test
+    fun recoverInterruptedClearsErrorWhenReconnectEntersPreparing() = runBlocking<Unit> {
+        withTimeout(20_000L) {
+            val context = RuntimeEnvironment.getApplication()
+            val name = "clear-interrupted-test.db"
+            context.deleteDatabase(name)
+            val parts = temporary.newFolder("interrupted-parts")
+            val obj = FakeFujiCamera.CameraObject("DSCF0001.JPG", FakeFujiCamera.jpeg(1_600))
+            val interrupted = persistedJob(parts, obj, JobStatus.DOWNLOADING, checkpoint = 0)
+            fun openDb() = Room.databaseBuilder(context, FujiLinkDatabase::class.java, name).build()
+            val previous = openDb()
+            try {
+                previous.transferJobs().insert(interrupted)
+            } finally {
+                previous.close()
+            }
+            val db = openDb()
+            val owner = Owner(this, db, parts)
+            val gate = CompletableDeferred<Unit>()
+            val usb = FakeFujiCamera(mapOf(10u to obj), mode = FakeFujiCamera.Mode.USB)
+            val delegate = usb.connect()
+            val gated = object : PtpByteTransport by delegate {
+                override suspend fun writeAll(bytes: ByteArray, timeoutMs: Int) {
+                    delegate.writeAll(bytes, timeoutMs)
+                    val opcode = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).getShort(6).toInt()
+                    if (opcode == 0x1008) gate.await()
+                }
+            }
+            try {
+                val queued = owner.queue.progress.first { jobs ->
+                    jobs.any { it.jobId == interrupted.jobId && it.status == JobStatus.QUEUED }
+                }.single()
+                assertEquals(com.fujilink.core.protocol.error.FailureReason.PROCESS_INTERRUPTED, queued.errorCode)
+
+                owner.connection.connectUsb("camera", openTransport = { gated })
+                val preparing = owner.queue.progress.first { jobs ->
+                    jobs.any { it.jobId == interrupted.jobId && it.status == JobStatus.PREPARING }
+                }.single()
+                assertEquals(null, preparing.errorCode)
+                assertEquals(null, preparing.errorLayer)
+            } finally {
+                gate.complete(Unit)
+                owner.close()
+                context.deleteDatabase(name)
             }
         }
     }

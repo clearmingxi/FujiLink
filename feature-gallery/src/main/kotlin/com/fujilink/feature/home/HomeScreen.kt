@@ -18,6 +18,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -55,6 +56,7 @@ fun HomeScreen(
     onSystemAction: (UiErrorAction) -> Unit,
     modifier: Modifier = Modifier,
     onWirelessAction: (WirelessAction) -> Unit = viewModel::runWirelessAction,
+    onDisconnect: () -> Unit = viewModel::disconnect,
     connectionPermissionCard: (@Composable () -> Unit)? = null,
     pairingGuide: Boolean = false,
     onPairingGuideShown: () -> Unit = {},
@@ -100,9 +102,14 @@ fun HomeScreen(
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("检测到 USB-C 富士相机", style = MaterialTheme.typography.titleLarge)
                         Text("高速导入 RAW、JPG 和 MOV", style = MaterialTheme.typography.bodyMedium)
-                        Button(enabled = !ui.connecting && !ui.cancelling, onClick = {
-                            if (ready?.mode == TransportMode.USB) openGallery(ready) else onConnectUsb(null)
-                        }) { Text("立即打开相册") }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                            Button(enabled = !ui.connecting && !ui.cancelling, onClick = {
+                                if (ready?.mode == TransportMode.USB) openGallery(ready) else onConnectUsb(null)
+                            }) { Text("立即打开相册") }
+                            if (ready?.mode == TransportMode.USB) {
+                                TextButton(enabled = !ui.cancelling, onClick = onDisconnect) { Text("断开连接") }
+                            }
+                        }
                     }
                 }
             }
@@ -125,12 +132,19 @@ fun HomeScreen(
                 }
             }
             if (ready?.mode == TransportMode.WIFI) item {
-                Button(onClick = { openGallery(ready) }) { Text("打开相机相册") }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                    Button(onClick = { openGallery(ready) }) { Text("打开相机相册") }
+                    OutlinedButton(enabled = !ui.cancelling, onClick = onDisconnect) { Text("断开连接") }
+                }
             }
             if (ui.savedCameras.isNotEmpty()) item { Text("已配对相机", style = MaterialTheme.typography.titleMedium) }
             items(ui.savedCameras, key = SavedCamera::cameraKey) { camera ->
+                val activeWifi = ready?.mode == TransportMode.WIFI && ready.cameraKey == camera.cameraKey
                 CameraCard(camera, enabled = !ui.connecting && !ui.cancelling,
+                    connected = activeWifi,
                     onConnect = { onWirelessAction(WirelessAction.Connect(camera.cameraKey)) },
+                    onOpenGallery = { if (ready != null) openGallery(ready) },
+                    onDisconnect = onDisconnect,
                     onPair = { onWirelessAction(WirelessAction.Connect(camera.cameraKey, pair = true)) },
                     onDelete = { deleting = camera },
                 )
@@ -181,7 +195,16 @@ fun HomeScreen(
 }
 
 @Composable
-private fun CameraCard(camera: SavedCamera, enabled: Boolean, onConnect: () -> Unit, onPair: () -> Unit, onDelete: () -> Unit) {
+private fun CameraCard(
+    camera: SavedCamera,
+    enabled: Boolean,
+    connected: Boolean,
+    onConnect: () -> Unit,
+    onOpenGallery: () -> Unit,
+    onDisconnect: () -> Unit,
+    onPair: () -> Unit,
+    onDelete: () -> Unit,
+) {
     Card {
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(camera.name, style = MaterialTheme.typography.titleLarge)
@@ -193,7 +216,12 @@ private fun CameraCard(camera: SavedCamera, enabled: Boolean, onConnect: () -> U
                 Text("上次连接 $last", style = MaterialTheme.typography.bodySmall)
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Button(enabled = enabled, onClick = onConnect) { Text("无线快传连接") }
+                if (connected) {
+                    Button(enabled = enabled, onClick = onOpenGallery) { Text("打开相册") }
+                    OutlinedButton(onClick = onDisconnect) { Text("断开连接") }
+                } else {
+                    Button(enabled = enabled, onClick = onConnect) { Text("无线快传连接") }
+                }
                 TextButton(enabled = enabled, onClick = onPair) { Text("重新配对") }
                 TextButton(enabled = enabled, onClick = onDelete) { Text("删除") }
             }

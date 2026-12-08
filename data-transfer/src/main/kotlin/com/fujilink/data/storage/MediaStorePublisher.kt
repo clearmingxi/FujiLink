@@ -28,6 +28,7 @@ import kotlinx.coroutines.withContext
 fun interface MediaPublisher {
     suspend fun publish(part: VerifiedPart, name: String, kind: MediaKind, journal: PublicationJournal): String
     suspend fun discardPending(uri: String) = Unit
+    suspend fun exists(uri: String): Boolean = true
 }
 
 class PublicationJournal(val savedUri: String?, val remember: suspend (String) -> Unit)
@@ -186,6 +187,27 @@ internal class MediaStorePublisher(
         }
     }
 
+    override suspend fun exists(uri: String): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val parsed = Uri.parse(uri)
+            val visible = resolver.query(parsed, EXISTS_PROJECTION, null, null, null)?.use { cursor ->
+                if (!cursor.moveToFirst()) return@use false
+                val pendingIdx = cursor.getColumnIndex(MediaStore.MediaColumns.IS_PENDING)
+                val trashedIdx = cursor.getColumnIndex(MediaStore.MediaColumns.IS_TRASHED)
+                (pendingIdx < 0 || cursor.getInt(pendingIdx) == 0) &&
+                    (trashedIdx < 0 || cursor.getInt(trashedIdx) == 0)
+            } == true
+            if (!visible) return@withContext false
+            resolver.openFileDescriptor(parsed, "r")?.use { it.statSize != 0L } == true
+        } catch (_: SecurityException) {
+            false
+        } catch (_: IllegalArgumentException) {
+            false
+        } catch (_: IOException) {
+            false
+        }
+    }
+
     private fun deleteIfPending(uri: Uri) {
         if (row(uri)?.pending == true) resolver.delete(uri, null, null)
     }
@@ -269,6 +291,9 @@ internal class MediaStorePublisher(
         private const val MAX_SUFFIX = 9_999
         private val PROJECTION = arrayOf(
             MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.IS_PENDING,
+        )
+        private val EXISTS_PROJECTION = arrayOf(
+            MediaStore.MediaColumns._ID, MediaStore.MediaColumns.IS_PENDING, MediaStore.MediaColumns.IS_TRASHED,
         )
         private val INVALID_STEM = Regex("""[\p{Cntrl}"*/:<>?\\|]""")
         private val PROVIDER_SUFFIX = Regex(""" \(\d+\)(?=\.[^.]+$)""")

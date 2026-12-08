@@ -142,7 +142,9 @@ class HomeViewModel(private val data: FujiLinkData) : ViewModel() {
         setError(ProtocolFailure(reason))
     }
 
-    fun cancelConnection() {
+    fun cancelConnection() = disconnect()
+
+    fun disconnect() {
         if (work.value.cancelling) return
         work.update { it.copy(cancelling = true) }
         viewModelScope.launch {

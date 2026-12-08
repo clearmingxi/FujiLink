@@ -25,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -87,12 +88,14 @@ internal fun FujiLinkNavHost(
     val transfers by container.foreground.activeCount.collectAsStateWithLifecycle(0)
     val canConnectWirelessly by wirelessGranted.collectAsStateWithLifecycle()
     val factory = container.viewModelFactory
+    val gallery = viewModel<GalleryViewModel>(factory = factory)
+    val transfersViewModel = viewModel<TransfersViewModel>(factory = factory)
     val settings = viewModel<SettingsViewModel>(factory = factory)
     var showPairingGuide by rememberSaveable { mutableStateOf(false) }
     var refreshGallery by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(route) {
-        if (route != null && route != VIEWER && nav.currentDestination?.route != VIEWER) activityState.viewerRequest = null
+        if (shouldClearViewerRequest(route, nav.currentDestination?.route)) activityState.viewerRequest = null
     }
     LaunchedEffect(lifecycle, nav) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -184,7 +187,6 @@ internal fun FujiLinkNavHost(
                 )
             }
             composable(Destination.GALLERY.route) {
-                val gallery = viewModel<GalleryViewModel>(factory = factory)
                 LaunchedEffect(refreshGallery) {
                     if (refreshGallery) {
                         gallery.refresh()
@@ -199,19 +201,19 @@ internal fun FujiLinkNavHost(
                 }, onDisconnected = { nav.selectTab(Destination.HOME) }, onErrorAction = onErrorAction)
             }
             composable(Destination.TRANSFERS.route) {
-                val viewModel = viewModel<TransfersViewModel>(factory = factory)
-                TransfersScreen(viewModel, onViewPublished = onViewPublished, onShare = onShare, onErrorAction = { action ->
-                    if (action == UiErrorAction.RETRY) viewModel.retryFailed() else onErrorAction(action)
+                TransfersScreen(transfersViewModel, onViewPublished = onViewPublished, onShare = onShare, onErrorAction = { action ->
+                    if (action == UiErrorAction.RETRY) transfersViewModel.retryFailed() else onErrorAction(action)
                 })
             }
             composable(Destination.SETTINGS.route) {
                 SettingsScreen(settings, onExportDiagnostics = onExportDiagnostics)
             }
             composable(VIEWER) { viewerEntry ->
-                val request = activityState.viewerRequest
+                // Capture per-entry request so clearing viewerRequest on back does not trigger a second pop during exit.
+                val request = remember(viewerEntry.id) { activityState.viewerRequest }
                 if (request == null) {
                     // This request contains live session handles and only survives configuration changes.
-                    LaunchedEffect(viewerEntry) { nav.popBackStack() }
+                    LaunchedEffect(viewerEntry) { nav.popViewer() }
                 } else {
                     val viewer = viewModel<ViewerViewModel>(factory = factory,
                         extras = MutableCreationExtras(viewerEntry.defaultViewModelCreationExtras).apply {
@@ -219,7 +221,7 @@ internal fun FujiLinkNavHost(
                         },
                     )
                     PhotoViewerScreen(viewer,
-                        onBack = { if (nav.currentDestination?.route == VIEWER) nav.popBackStack() },
+                        onBack = { nav.popViewer() },
                         onShare = onShare, onErrorAction = onErrorAction,
                     )
                 }
@@ -243,7 +245,7 @@ private fun WirelessPermissionCard(onRequest: () -> Unit, onSettings: () -> Unit
 }
 
 private fun NavHostController.selectTab(destination: Destination) {
-    if (currentDestination?.route == VIEWER) popBackStack()
+    popViewer()
     if (currentDestination?.route == destination.route) return
     navigate(destination.route) {
         popUpTo(graph.findStartDestination().id) { saveState = true }
@@ -251,6 +253,12 @@ private fun NavHostController.selectTab(destination: Destination) {
         restoreState = true
     }
 }
+
+internal fun NavHostController.popViewer(): Boolean =
+    if (currentDestination?.route == VIEWER) popBackStack() else false
+
+internal fun shouldClearViewerRequest(route: String?, currentDestinationRoute: String?): Boolean =
+    route != null && route != VIEWER && currentDestinationRoute != VIEWER
 
 private enum class Destination(val route: String, @StringRes val label: Int, @DrawableRes val icon: Int) {
     HOME("home", R.string.nav_home, R.drawable.ic_home),

@@ -11,6 +11,7 @@ import com.fujilink.core.protocol.ble.FujiBleWorkflow
 import com.fujilink.core.protocol.profile.CameraCapabilityProfile
 import com.fujilink.core.protocol.ptp.AssociatedCameraNetwork
 import com.fujilink.core.protocol.ptp.FujiWifiLink
+import com.fujilink.core.protocol.ptp.MediaKind
 import com.fujilink.core.protocol.ptp.PtpByteTransport
 import com.fujilink.core.protocol.ptp.WifiSocketRequest
 import com.fujilink.data.CameraMedia
@@ -21,11 +22,16 @@ import com.fujilink.data.db.FujiLinkDatabase
 import com.fujilink.data.queue.TransferQueueManager
 import com.fujilink.data.storage.MediaPublisher
 import com.fujilink.data.storage.ThumbnailCacheManager
+import com.fujilink.feature.transfers.TransferGroup
+import com.fujilink.feature.transfers.TransfersViewModel
+import com.fujilink.feature.transfers.formatTransferTimestamp
 import com.fujilink.feature.viewer.PreviewLevel
 import com.fujilink.feature.viewer.ViewerViewModel
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneOffset
 import java.util.concurrent.Executors
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -33,6 +39,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -254,6 +261,8 @@ class GalleryIntegrationTest {
         assertEquals(2560 to 1704, l3.image!!.bitmap.let { it.width to it.height })
         assertTrue(l3.imported)
         assertNotNull(l3.publishedUri)
+        assertEquals(listOf(MediaKind.JPG to true, MediaKind.RAF to false), l3.variants.map { it.kind to it.selected })
+        assertEquals(listOf(true, false), l3.variants.map { it.imported })
         val previewCommands = camera.commands.drop(since)
         val chunks = previewCommands.filter { it.opcode == PARTIAL }
         assertEquals(listOf(0u, CameraCapabilityProfile.USB_CHUNK_BYTES.toUInt()), chunks.map { it.params[1] })
@@ -261,10 +270,15 @@ class GalleryIntegrationTest {
         assertTrue(previewCommands.none { it.opcode == THUMB }) // L1 was already cached by the grid.
         assertContentEquals(fullJpg, connection.preview(ready, 5u))
 
-        viewer.showPage(request.handles.indexOf(4u))
+        viewer.showPage(l3.variants[1].pageIndex)
         val raf = viewer.state.first { it.info?.handle == 4u && it.image?.level == PreviewLevel.L3 }
         assertEquals(4416 to 2944, raf.image!!.bitmap.let { it.width to it.height })
         assertFalse(raf.imported)
+        assertEquals(listOf(MediaKind.JPG to false, MediaKind.RAF to true), raf.variants.map { it.kind to it.selected })
+
+        viewer.enqueuePair()
+        val bothImported = viewer.state.first { it.info?.handle == 4u && it.imported && it.publishedUri != null }
+        assertTrue(bothImported.variants.all { it.imported })
     }
 
     @Test
@@ -291,6 +305,104 @@ class GalleryIntegrationTest {
         assertEquals(handle, resized.params.first())
         assertTrue(camera.propertyWrites.any { it.property == 0xD226u && it.value == 1u })
         assertTrue(camera.propertyWrites.filter { it.property == REAL_SIZE }.all { it.value == 0u })
+    }
+
+    @Test
+    fun clearingViewportPreservesLoadedThumbnailsMetadataAndScrollPositionWithoutReload() = scenario {
+        val camera = wifiCard(40)
+        val ready = connectWifi(camera)
+        val gallery = gallery()
+        gallery.state.first { it.session == ready && it.days.isNotEmpty() }
+        val visible = connection.handles.value.take(20)
+        val window = connection.handles.value.take(30).toSet()
+        gallery.updateViewport(ready.sessionId, visible, scrolling = false)
+        gallery.images.first { it.keys == window }
+        gallery.saveScrollPosition(ready.sessionId, index = 12, offset = 340)
+        val beforeLeave = camera.commands.size
+
+        gallery.clearViewport(ready.sessionId)
+        delay(50)
+        assertEquals(window, gallery.images.value.keys)
+        assertEquals(12 to 340, gallery.scrollPosition(ready.sessionId))
+
+        gallery.updateViewport(ready.sessionId, visible, scrolling = false)
+        delay(GalleryViewModel.SCROLL_SETTLE_MS + 80)
+        assertEquals(window, gallery.images.value.keys)
+        assertTrue(camera.commands.drop(beforeLeave).none { it.opcode == INFO || it.opcode == THUMB })
+
+        connection.disconnect()
+        val next = connectWifi(wifiCard(5))
+        gallery.state.first { it.session == next }
+        assertEquals(0 to 0, gallery.scrollPosition(next.sessionId))
+        assertTrue(gallery.images.value.isEmpty())
+    }
+
+    @Test
+    fun transfersViewModelTracksConnectionStateAllowsDisconnectAndHidesStalePreparingErrors() = scenario {
+        val camera = FakeFujiCamera(mapOf(1u to CameraObject("DSCF0001.JPG", jpeg(1200, 800))), mode = FakeFujiCamera.Mode.USB)
+        val transfers = track(TransfersViewModel(queue, connection))
+        assertFalse(transfers.state.value.connected)
+        val ready = connectUsb(camera)
+        transfers.state.first { it.connected }
+        assertEquals(ready, connection.state.value)
+        transfers.disconnect()
+        transfers.state.first { !it.connected }
+        assertTrue(transfers.state.value.groups[TransferGroup.FAILED].isNullOrEmpty())
+    }
+
+    @Test
+    fun transfersOrdersNewestDownloadsFirstAndFormatsTimestamps() = scenario {
+        val camera = FakeFujiCamera(
+            files = mapOf(
+                1u to CameraObject("DSCF0001.JPG", jpeg(640, 480)),
+                2u to CameraObject("DSCF0002.JPG", jpeg(640, 480)),
+            ),
+            mode = FakeFujiCamera.Mode.USB,
+        )
+        val transfers = track(TransfersViewModel(queue, connection))
+        val ready = connectUsb(camera)
+
+        queue.enqueue(ready, listOf(1u))
+        transfers.state.first { it.groups[TransferGroup.COMPLETED]?.size == 1 }
+        delay(10)
+        queue.enqueue(ready, listOf(2u))
+        val done = transfers.state.first { it.groups[TransferGroup.COMPLETED]?.size == 2 }
+        val completed = done.groups.getValue(TransferGroup.COMPLETED)
+        assertEquals(listOf("DSCF0002.JPG", "DSCF0001.JPG"), completed.map { it.filename })
+        assertTrue(completed[0].updatedAt >= completed[1].updatedAt)
+        val ts = Instant.parse("2026-12-08T14:57:35Z").toEpochMilli()
+        assertEquals("12-08 22:57:35", formatTransferTimestamp(ts, ZoneOffset.ofHours(8)))
+    }
+
+    @Test
+    fun videoWithoutCameraThumbnailOpensAndDownloadsWithoutRefusalError() = scenario {
+        val mov = byteArrayOf(0, 0, 0, 0x18) + "ftypqt  ".toByteArray() + ByteArray(600) { 0x33 }
+        val camera = FakeFujiCamera(
+            files = mapOf(1u to CameraObject("DSCF0852.MOV", mov, format = 0x300D)),
+            mode = FakeFujiCamera.Mode.USB,
+        ).apply {
+            scriptedReplies[FakeFujiCamera.CommandKey(THUMB)] = ArrayDeque(listOf(0x2009, 0x2009))
+        }
+        val gallery = gallery()
+        val ready = connectUsb(camera)
+        gallery.state.first { it.session == ready }
+        gallery.updateViewport(ready.sessionId, listOf(1u), scrolling = false)
+        val populated = gallery.state.first { it.cell(1u)?.media?.isNotEmpty() == true }
+        delay(GalleryViewModel.SCROLL_SETTLE_MS + 80)
+        val afterThumbAttempt = gallery.state.first { it.cell(1u) != null }
+        val cell = assertNotNull(afterThumbAttempt.cell(1u) ?: populated.cell(1u))
+        assertFalse(cell.failed)
+
+        val request = assertNotNull(gallery.openViewer(cell))
+        val viewer = track(ViewerViewModel(media, request))
+        val settled = viewer.state.first { !it.loading }
+        assertNull(settled.error)
+        assertNull(settled.image)
+        assertTrue(settled.canDownload)
+
+        viewer.enqueueCurrent()
+        val imported = viewer.state.first { it.imported && it.publishedUri != null }
+        assertEquals("content://fixture/DSCF0852.MOV", imported.publishedUri)
     }
 
     private fun scenario(
