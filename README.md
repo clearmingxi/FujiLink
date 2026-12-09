@@ -1,33 +1,35 @@
 # FujiLink for Android
 
-FujiLink 是一个面向富士相机的第三方 Android 图传应用。它支持浏览相机相册、批量导入原文件、断点续传和重复导入检测。导入后可以使用 Android 相册查看或分享到其他应用。FujiLink 对相机存储卡执行只读操作。
+English · [简体中文](README.zh-CN.md)
 
-## 相机兼容性
+FujiLink is an independent Android app for transferring files from Fujifilm cameras. Browse the camera gallery, import original files in batches, resume interrupted transfers, and detect duplicate imports. Once imported, files can be opened in the Android gallery or shared with other apps. FujiLink accesses the camera’s memory card in read-only mode.
 
-| 相机 | BLE + Wi-Fi | USB-C |
+## Camera compatibility
+
+| Camera | BLE + Wi-Fi | USB-C |
 | --- | --- | --- |
-| **X-T30 III（固件 1.10）** | 已实测相册浏览和 JPG 原图导入 | 已实测 JPG、RAF 和 MOV 导入 |
-| 其他支持 FUJIFILM XApp 的机型 | 待逐机验证配对、热点、相册和原图读取 | 具备 USB PTP 接口的机型可以尝试，待实测 |
-| 仅支持旧版 FUJIFILM Camera Remote 的机型 | 待实测，连接方式可能不同 | 取决于相机的 USB 模式和 PTP 接口 |
+| **X-T30 III (firmware 1.10)** | Tested with gallery browsing and original JPEG imports | Tested with JPEG, RAF, and MOV imports |
+| Other cameras compatible with FUJIFILM XApp | Pairing, hotspot association, browsing, and original-file transfers need testing on each model | Cameras with a USB PTP interface are candidates for testing |
+| Cameras that only support the older FUJIFILM Camera Remote app | Untested. The connection workflow may vary by model | Depends on the camera’s USB mode and PTP interface |
 
-真机测试使用 OnePlus 12（ColorOS 17）。USB 会识别提供 PTP 图像接口的富士相机。无线端依赖相机的 BLE 服务以及 Wi-Fi 图传协议，X-T30 III 使用单独的文件大小解析规则。富士官方 XApp 的支持范围和功能因机型、固件而异。[富士 XApp 兼容性表](https://www.fujifilm-x.com/global/support/compatibility/software/xapp/)
+Hardware testing used a OnePlus 12 running ColorOS 17. USB discovery detects Fujifilm cameras that expose a PTP interface. Wireless transfers depend on the camera’s BLE services and Wi-Fi transfer protocol. The X-T30 III has its own file-size parsing rule. Official XApp support and features vary by model and firmware. [FUJIFILM XApp compatibility chart](https://www.fujifilm-x.com/global/support/compatibility/software/xapp/)
 
-## 连接与导入
+## Connect and import
 
-- **无线**：在相机的蓝牙设置中开启配对，在 FujiLink 首页添加相机，在手机和相机上确认配对码。连接后可浏览相册并导入 JPG 原图。
-- **USB-C**：将 X-T30 III 的连接模式设为「USB 读卡器」，用支持数据传输的线连接支持 USB OTG 的手机，并在 Android 提示时授予 FujiLink USB 访问权限。RAW（RAF）和 MOV 请使用 USB-C 导入。[X-T30 III 网络／USB 设置手册](https://fujifilm-dsc.com/en/manual/x-t30-iii/connections/network_usb_menu/)
+- **Wi-Fi.** Start Bluetooth pairing on the camera, add it from the FujiLink home screen, and confirm the pairing code on both devices. Once connected, browse the camera gallery and import original JPEGs.
+- **USB-C.** Set the X-T30 III connection mode to **USB CARD READER**. Use a data cable to connect it to an Android phone with USB OTG support, then grant FujiLink USB access when prompted. Use USB-C to import RAW (RAF) and MOV files. [X-T30 III network and USB manual](https://fujifilm-dsc.com/en/manual/x-t30-iii/connections/network_usb_menu/)
 
-欢迎在 Issues 中报告其他机型的测试结果。请注明机型、固件、手机和 Android 版本、连接方式，以及能否浏览相册、导入哪些文件。需要附日志时，可以从应用设置导出脱敏诊断。
+When reporting compatibility in Issues, include the camera model and firmware, phone model and Android version, connection type, and which browsing and import operations worked. If logs are useful, export redacted diagnostics from the app settings.
 
-## 构建与验证
+## Build and test
 
-手机需要 Android 12（API 31）或以上版本。构建环境需要 JDK 17、Android SDK Platform 35 和 Build Tools 35.0.0。用 Android Studio 打开仓库根目录，或将 `JAVA_HOME` 和 `ANDROID_HOME` 指向本机安装目录后在仓库根目录运行。
+The app requires Android 12 (API 31) or later. To build it, install JDK 17, Android SDK Platform 35, and Build Tools 35.0.0. Open the repository root in Android Studio, or point `JAVA_HOME` and `ANDROID_HOME` to your local installations and run this command from the repository root.
 
 ```sh
 ./gradlew :app:assembleDebug
 ```
 
-首次构建会下载 Gradle 和依赖。APK 位于 `app/build/outputs/apk/debug/app-debug.apk`。在 Windows 上可用 `gradlew.bat` 执行相同任务。
+The first build downloads Gradle and the project dependencies. Find the debug APK at `app/build/outputs/apk/debug/app-debug.apk`. On Windows, run the same tasks with `gradlew.bat`.
 
 ```sh
 ./gradlew :core-protocol:test :data-transfer:testDebugUnitTest \
@@ -35,50 +37,53 @@ FujiLink 是一个面向富士相机的第三方 Android 图传应用。它支�
   :app:lintDebug :data-transfer:lintDebug :feature-gallery:lintDebug
 ```
 
-测试报告位于各模块的 `build/reports/tests/`，lint 报告位于各 Android 模块的 `build/reports/lint-results-debug.html`。
+Each module writes test reports to `build/reports/tests/`. Android modules write lint reports to `build/reports/lint-results-debug.html`.
 
-## 工程模块
+## Project modules
 
-`:core-protocol` 是独立的 JVM Kotlin 协议库。`:data-transfer` 提供 Android 连接、持久化队列、媒体发布和诊断。`:feature-gallery` 包含首页、惰性相册、分层看图器、传输中心和设置页。`:app` 提供应用入口、Navigation Compose 导航、运行时权限引导、USB-C 发现与授权、`connectedDevice` 前台服务以及系统查看／分享和脱敏诊断导出。
+- `:core-protocol` implements the camera protocol as a standalone Kotlin/JVM library.
+- `:data-transfer` handles Android connections, the persistent transfer queue, media publishing, and diagnostics.
+- `:feature-gallery` includes the home screen, on-demand gallery, multi-resolution viewer, transfer center, and settings.
+- `:app` provides the application entry point, Navigation Compose routing, runtime permission prompts, USB-C discovery and authorization, the `connectedDevice` foreground service, and Android viewing, sharing, and redacted diagnostic export.
 
-## 应用壳与集成入口
+## Application integration
 
-`FujiLinkApplication` 持有进程级 `AppContainer`，在旋转屏幕或配置变更期间保持 `FujiLinkData`、`UsbCameraManager`、`TransferForeground` 与 `ViewModelProvider.Factory` 不中断。`FujiLinkNavHost` 接入四个底部标签与全屏看图器，在浏览看图器时隐藏底栏，并在传输标签显示进行中任务数量角标。
+`FujiLinkApplication` holds a process-wide `AppContainer`. This keeps `FujiLinkData`, `UsbCameraManager`, `TransferForeground`, and `ViewModelProvider.Factory` available across screen rotation and other configuration changes. `FujiLinkNavHost` connects the four bottom tabs and the full-screen viewer. It hides the tab bar in the viewer and shows the active job count on the Transfers tab.
 
-`UsbCameraManager` 通过 `RECEIVER_NOT_EXPORTED` 监听 `0x04CB` 富士相机插拔及授权结果，并兼容 `singleTop` Activity 的冷启动与 `onNewIntent` `USB_DEVICE_ATTACHED`。`FujiTransferForegroundService` 声明为 `connectedDevice` 前台服务，在活动连接或传输队列活跃时自动启动，捕获 `ForegroundServiceStartNotAllowedException` / `SecurityException` 写入脱敏诊断，提供实时进度与「暂停传输 / 全部取消」通知动作，并在断开且无活跃任务时自停清理。`DiagnosticFileProvider` 仅向内暴露 `cache/diagnostics/` 下的脱敏 `.jsonl` 导出文件。
+`UsbCameraManager` uses `RECEIVER_NOT_EXPORTED` to listen for Fujifilm camera (`0x04CB`) attach and detach events and permission results. It handles `USB_DEVICE_ATTACHED` on cold launch and through `onNewIntent` in the `singleTop` activity. `FujiTransferForegroundService` runs as a `connectedDevice` foreground service while a connection or transfer is active. It records `ForegroundServiceStartNotAllowedException` and `SecurityException` in redacted diagnostics. Its notification shows live progress and provides pause and cancel-all actions. The service stops after disconnection once active jobs have cleared. `DiagnosticFileProvider` limits diagnostic export to redacted `.jsonl` files under `cache/diagnostics/`.
 
-## 页面入口
+## Screen integration
 
-五个页面的 ViewModel 可直接接收同一个 `FujiLinkData`。共享的 `CameraMedia` 将相册和看图器接到同一套内存和磁盘缩略图缓存。测试可用虚拟相机传输、内存 Room 和可替换的 `MediaPublisher` 组装同一套连接与队列。
+The five screen ViewModels can share one `FujiLinkData` instance. The gallery and viewer use `CameraMedia` to share memory and disk thumbnail caches. Tests can exercise the same connection and queue interfaces with a simulated camera transport, an in-memory Room database, and a replaceable `MediaPublisher`.
 
-相册按已读取的元数据分组和筛选，「选当天」选中该日期在当前筛选中已识别的文件。Wi-Fi 的导入历史匹配用于界面提示，提交下载由队列读取真实原图大小并核验文件身份。USB JPG 高清预览的单文件读取上限为 32 MiB。
+The gallery groups and filters files as their metadata arrives. The option to select a day selects the files already identified for that day within the current filter. For Wi-Fi, import-history matches inform the interface. When a download is queued, the queue reads the actual original file size and verifies its identity. USB high-resolution JPEG previews have a 32 MiB per-file read limit.
 
-## 数据层入口
+## Data layer
 
-每个应用进程持有一个 `FujiLinkData`，用应用生命周期的协程管理连接和队列。`connection.state` 与 `queue.state` 独立，`connection.handles` 从新到旧，`queue.progress` 观察 Room 里的任务。蓝牙与 USB 运行时授权由调用方提供。USB 重连时使用同一个相机档案键。
+Each app process holds one `FujiLinkData` instance. App-scoped coroutines manage the connection and transfer queue. `connection.state` and `queue.state` are independent. `connection.handles` lists the newest entries first, and `queue.progress` observes tasks stored in Room. The caller supplies runtime Bluetooth and USB permissions. A USB reconnection uses the same camera profile key.
 
-`queue.enqueue` 接受 `ConnectionState.Ready` 和该会话中选中的句柄，先确认原图身份再落库。断线或进程重启后，队列用新会话的目录重新匹配身份，从 Room 已提交的 512 B 边界继续。暂停和取消在传输块边界生效。校验后的媒体先写入 MediaStore 挂起项，校验写入结果后发布，恢复时可用队列保存的 URI 接续发布事务。
+`queue.enqueue` accepts a `ConnectionState.Ready` and the selected handles from that session. It verifies the identity of each original file before saving the job. After disconnection or a process restart, the queue matches files to the new session’s catalog and resumes from the 512-byte boundary recorded in Room. Pause and cancel take effect between transfer chunks. Verified files are written to pending MediaStore entries and published after the write is checked. Recovery can continue the publication using the URI stored with the job.
 
-## 协议边界
+## Protocol interfaces
 
-- `FujiWifiLink.useSession` 管理 BLE 唤醒、入网和 PTP/IP 初始化时序。平台实现负责 BLE 连接与配对、隐藏 WPA2 热点关联、Wi-Fi 锁和回调释放，并通过该相机网络的 `socketFactory` 在连接前应用请求的 TCP 参数。
-- `FujiCardSession.useSession` 串行化复合命令并管理关闭。USB 适配器可以将已声明的 Bulk 端点接到 `UsbBulkPtpTransport`，由核心处理 16 KiB 收包和 ZLP。取消后会尝试发送 CloseSession。链路物理断开时发送结果取决于传输层。
-- Wi-Fi 的 `describe`、`thumbnail` 和 `refreshCatalog` 使用浏览模式。`startOriginalReads` 只刷新所选句柄并返回下载需要的原图尺寸，后续原图读取自动使用原图模式。目录属性持续拒绝时返回 PTP 错误。
-- `PartFileTransfer` 需要调用方为每个媒体对象提供专属的 `.part` 路径。传输完成后核对长度和文件头、计算 SHA-256，并在有参考摘要时比对。Android 发布端使用目标卷的剩余空间调用 `requirePublicationSpace`，再负责 MediaStore 原子发布。
+- `FujiWifiLink.useSession` sequences the BLE wake, Wi-Fi association, and PTP/IP initialization. The platform layer handles BLE connection and pairing, joining the hidden WPA2 hotspot, Wi-Fi locks, and callback cleanup. It applies the requested TCP options before connecting through the camera network’s `socketFactory`.
+- `FujiCardSession.useSession` serializes multi-step commands and handles session cleanup. A USB adapter can pass its bulk endpoints to `UsbBulkPtpTransport`, which handles 16 KiB receive buffers and zero-length packets (ZLPs). Cancellation attempts to send `CloseSession`. If the physical link is gone, delivery depends on the transport.
+- Over Wi-Fi, `describe`, `thumbnail`, and `refreshCatalog` use browsing mode. `startOriginalReads` refreshes only the selected handles and returns the original file sizes for download. Subsequent original-file reads automatically use original mode. Repeated rejection of a catalog property results in a PTP error.
+- `PartFileTransfer` requires a dedicated `.part` path for each media object. It checks the file length and header after transfer, computes a SHA-256 digest, and compares it with a reference digest when supplied. The Android publisher calls `requirePublicationSpace` with the free space on the destination volume and publishes completed files atomically through MediaStore.
 
-## 自动化覆盖
+## Automated test coverage
 
-| 测试套件 | 覆盖内容 |
+| Suite | Coverage |
 | --- | --- |
-| `FirewallSecurityTests` | 默认拒绝、PTP 黑名单及属性形状、DF28 只允许现读回写、GATT 特征与 CCCD 约束 |
-| `BleWifiLinkTests` | MTU 与登记时序、三项 CCCD、AP 与路由等待、释放冷却、断线后再走 BLE |
-| `WifiSessionStateTests` | 忙等窗口、空卡、游标复位、双段原图尺寸、冷重启预热、心跳、Init 重建及取消 |
-| `UsbTransferResumeTests` | 双模断点、脏尾回滚、RAF 对齐预览、ZLP、MOV 分块、错误包、GetDeviceInfo、换卡元数据和会话释放 |
+| `FirewallSecurityTests` | Deny-by-default rules, blocked PTP operations, property payload validation, `DF28` read-and-echo enforcement, and GATT characteristic and CCCD constraints |
+| `BleWifiLinkTests` | MTU negotiation and registration timing, three CCCD subscriptions, hotspot and route readiness, cooldown after release, and BLE recovery after disconnection |
+| `WifiSessionStateTests` | Busy-response retry windows, empty cards, cursor resets, two-stage original size lookup, warm-up after a cold reboot, heartbeats, socket recreation during initialization, and cancellation |
+| `UsbTransferResumeTests` | Resume over both transports, rollback of incomplete writes, aligned RAF previews, ZLPs, chunked MOV reads, malformed packets, `GetDeviceInfo`, card-replacement metadata, and session cleanup |
 
-`FakeFujiCamera` 的 16 个故障场景均由测试覆盖。换卡用例检查可供去重的元数据，持久化身份匹配由 Android 数据层负责。
+Tests cover all 16 `FakeFujiCamera` failure scenarios. The card-replacement cases check metadata used for duplicate detection. The Android data layer handles persistent file identity matching.
 
-## 许可证与致谢
+## License and credits
 
-FujiLink 以 [MIT 许可证](LICENSE) 开源。随仓库提供的 Gradle Wrapper 使用 [Apache License 2.0](gradle/wrapper/LICENSE)。
+FujiLink is released under the [MIT License](LICENSE). The bundled Gradle Wrapper uses the [Apache License 2.0](gradle/wrapper/LICENSE).
 
-协议研究参考了 [FujiKit](https://github.com/maam00/fujikit)、[fuji-bridge](https://github.com/Th0rgal/fuji-bridge)、[libfuji](https://github.com/petabyt/libfuji)、[fffw](https://github.com/tiredboffin/fffw) 和 [furble](https://github.com/gkoh/furble)。
+The protocol research drew on [FujiKit](https://github.com/maam00/fujikit), [fuji-bridge](https://github.com/Th0rgal/fuji-bridge), [libfuji](https://github.com/petabyt/libfuji), [fffw](https://github.com/tiredboffin/fffw), and [furble](https://github.com/gkoh/furble).
